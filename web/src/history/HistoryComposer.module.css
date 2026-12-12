@@ -12,7 +12,7 @@
   padding: 4px 0;
   border: 0;
   background: transparent;
-  color: var(--muted, #64748b);
+  color: var(--accent);
   font-size: 12px;
 }
 
@@ -41,4 +41,64 @@
   border-radius: 10px;
   font-size: 13px;
   white-space: nowrap;
+}
+
+.currentConfig > span { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.currentConfig svg { flex: none; }
+.toggleConfig { display: none; }
+.composer :global(.conversation-composer):focus-within { border-color: #7a9bff; box-shadow: 0 0 0 3px #315bea10; }
+.composer :global(.conversation-composer) button[type="submit"] {
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.composer :global(.conversation-composer) button[type="submit"]:disabled { border-color: #e8edf5; background: #e8edf5; color: #708098; opacity: 1; }
+
+@media (max-width: 860px) {
+  .composer {
+    max-height: 70%;
+    padding: 4px 12px max(10px, env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-top: 1px solid var(--line);
+  }
+  .modeHeader { margin: 0 4px 4px; }
+  .modeTitle, .currentConfig[data-expanded="false"] { display: none; }
+  .modeHeader .toggleConfig {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    color: var(--text);
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .modeHeader .toggleConfig[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .modeHeader .modeAction { font-size: 13px; }
+  .composer button, .composer :global(.tc-target-control) select { min-height: 44px; }
+  .composer :global(.tc-target-control) select { font-size: 16px; }
+  .composer :global(.tc-create-context) { padding: 4px 4px 16px; gap: 3px; background: #f5f7fc; }
+  .composer :global(.conversation-composer) { padding: 12px 10px 10px; border-radius: 20px; border-color: #dce3ed; box-shadow: 0 3px 12px #1d34510a; }
+  .composer :global(.conversation-composer) textarea {
+    font-size: 16px;
+    line-height: 1.5;
+    field-sizing: content;
+    min-height: 48px;
+    height: 48px;
+    max-height: min(144px, calc(var(--viewport-height, 100dvh) * 0.24));
+    resize: none;
+  }
+  @supports (field-sizing: content) {
+    .composer :global(.conversation-composer) textarea { height: auto; }
+  }
+  .composer :global(.history-compose-footer) { gap: 6px; margin-top: 6px; align-items: center; }
+  .composer :global(.history-compose-footer .history-meta), .composer :global(.tc-create-tools):not(:has(a)) { display: none; }
+  .composer :global(.tc-create-send) { flex: 1; gap: 8px; margin-left: auto; }
+  .composer :global(.conversation-composer) button[type="submit"] { min-width: 44px; min-height: 44px; }
+  .composer :global(.conversation-context) { display: flex; align-items: center; min-height: 44px; color: #526079; }
+  .composer > p { margin: 6px 4px 0; color: var(--muted); }
+  .composer :global(.history-compose-actions) { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .composer :global(.history-compose-actions):empty { display: none; }
 }

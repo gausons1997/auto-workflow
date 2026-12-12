@@ -42,14 +42,28 @@ test('all tabs share sidebar geometry, typography and page headings at every bre
           padding: getComputedStyle(link).padding, gap: getComputedStyle(link).gap,
           iconWidth: link.querySelector('svg')!.getBoundingClientRect().width
         })),
-        settings: appearance('.settings-link'), note: appearance('.sidebar-note'), account: appearance('.tenant-panel'),
+        settings: { ...appearance('.settings-link'), color: undefined }, note: appearance('.sidebar-note'), account: appearance('.tenant-panel'),
         accountName: appearance('.tenant-panel strong'), logout: appearance('.tenant-panel button'),
         heading: appearance('.page-heading'), title: appearance('.page-heading h1')
       };
     });
     const baseline = await measure();
-    expect(baseline.sidebar.width).toBe(width > 1100 ? 232 : width > 860 ? 208 : width);
-    expect(baseline.navigation.every(link => link.fontSize === '14px' && link.height === 42)).toBe(true);
+    const mobile = width <= 860;
+    const menu = page.getByRole('button', { name: '打开导航' });
+    const sidebar = page.locator('.sidebar');
+    if (mobile) {
+      await expect(sidebar).toBeHidden();
+      await menu.click();
+      const opened = await measure();
+      expect(opened.sidebar.width).toBeLessThan(width);
+      expect(opened.navigation.every(link => link.fontSize === '16px' && link.height >= 44)).toBe(true);
+      await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeFocused();
+    } else {
+      expect(baseline.sidebar.width).toBe(width > 1100 ? 232 : 208);
+      expect(baseline.navigation.every(link => link.fontSize === '14px' && link.height === 42)).toBe(true);
+    }
     expect(baseline.title.fontSize).toBe('18px');
     const destinations = [
       ['/tasks/new', '新建任务', 'a[href="/tasks/new"]'], ['/tasks', '任务中心', '.nav-list a[href="/tasks"]'],
@@ -59,20 +73,46 @@ test('all tabs share sidebar geometry, typography and page headings at every bre
       ['/settings/account', '设置', '.settings-nav a[href="/settings/account"]']
     ];
     for (const [path, title, selector] of destinations) {
+      if (mobile && !selector!.startsWith('.main') && !selector!.startsWith('.settings-nav')) await menu.click();
       await page.locator(selector!).click();
+      if (mobile) await expect(sidebar).toBeHidden();
       await expect(page).toHaveURL(new RegExp(`${path}$`));
       await expect(page.locator('.main h1')).toHaveText(title!);
       await expect(page.locator('.sidebar')).toHaveAttribute('data-shared-shell', 'retained');
       await page.evaluate(() => window.scrollTo(0, 0));
       expect(await measure(), `${path} at ${width}px`).toEqual(baseline);
       expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} overflow at ${width}px`).toBe(width);
-      await expect(page.locator('.sidebar a[aria-current="page"]')).toHaveCount(1);
+      const currentLink = page.locator('.sidebar a[aria-current="page"]');
+      await expect(currentLink).toHaveCount(1);
+      await expect(currentLink).toHaveAttribute('href', path!.startsWith('/settings') ? '/settings/assignment' : path === '/inbox' ? '/tasks' : path!);
       if (path === '/workbench') await expect(page.getByRole('button', { name: '立即拉取' })).toBeVisible();
       if ((width === 1440 || width === 390) && (path === '/history' || path === '/devices')) {
         await page.screenshot({ path: testInfo.outputPath(`shared-ui-${path.slice(1)}-${width}.png`) });
       }
     }
   }
+});
+
+test('a touch user can dismiss navigation without leaving a draft', async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 375, height: 760 }, hasTouch: true });
+  await login(page);
+  await page.getByRole('link', { name: '创建任务', exact: true }).tap();
+  const input = page.getByRole('textbox', { name: '任务描述' });
+  await input.fill('检查最近的修改');
+  await page.getByRole('button', { name: '打开导航' }).tap();
+  const drawer = page.getByRole('dialog', { name: '工作台导航' });
+  await expect(drawer).toBeInViewport();
+  await drawer.evaluate(element => {
+    const touch = (clientX: number) => new Touch({ identifier: 1, target: element, clientX, clientY: 350 });
+    element.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch(240)] }));
+    element.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [touch(80)] }));
+  });
+  await expect(drawer).toBeHidden();
+  await expect(input).toHaveValue('检查最近的修改');
+  await page.setViewportSize({ width: 375, height: 370 });
+  await expect(input).toBeInViewport();
+  await expect(page.getByRole('button', { name: '创建并发送任务' })).toBeInViewport();
+  await page.close();
 });
 
 test('auth form stays centered and usable on desktop and mobile', async ({ page }) => {
@@ -251,6 +291,18 @@ test('history list scrolls independently while search and filters stay visible',
   expect(await page.locator('.history-list').evaluate(element => element.scrollTop)).toBeGreaterThan(0);
   expect(await page.getByRole('complementary', { name: '历史会话列表' }).evaluate(element => element.scrollTop)).toBe(0);
   await page.screenshot({ path: testInfo.outputPath('history-fixed-filters.png') });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const last = sessions.at(-1)!;
+  await page.route(`**/api/agent-sessions/${last.id}*`, route => route.fulfill({ json: { session: last, messages: [], total: 0, offset: 0 } }));
+  const row = page.getByRole('button', { name: /^历史会话 30 / });
+  await row.click();
+  await expect(page.locator('.history-browser')).toBeHidden();
+  await expect(page.locator('.history-chat-header h2')).toHaveText(last.title);
+  await page.getByRole('button', { name: '返回会话列表' }).click();
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+  await expect(page.locator('.history-detail')).toBeHidden();
 });
 
 test('history continuation keeps the same requestId after an uncertain response', async ({ page }) => {
@@ -376,9 +428,9 @@ test('inherited context opens a bounded detail drawer and new-session shortcuts 
   await expect(page.getByRole('combobox', { name: '模型', exact: true })).toHaveCount(0);
   await page.getByRole('textbox', { name: '发送消息', exact: true }).fill('按最新结果继续');
   await page.getByRole('button', { name: /带上下文新开会话/ }).click();
-  await page.getByLabel('模型与思考强度').click();
+  await page.getByRole('button', { name: '模型与思考强度' }).click();
   await page.getByRole('combobox', { name: '模型', exact: true }).selectOption('model-new');
-  await page.getByLabel('模型与思考强度').click();
+  await page.getByRole('button', { name: '完成', exact: true }).click();
   await expect(page.getByRole('button', { name: '创建并发送', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('inherited-context-new-session.png'), fullPage: true });
@@ -559,6 +611,13 @@ test('workbench reading layout handles long sync messages, filtering and narrow 
   expect((await detail.boundingBox())!.y).toBeGreaterThan((await list.boundingBox())!.y);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
   await page.screenshot({ path: 'test-results/workbench-mobile.png', fullPage: true });
+  const secondBug = list.getByRole('button', { name: /BUG-2/ });
+  await secondBug.click();
+  await expect(detail).toBeFocused();
+  await expect(detail.getByRole('heading', { name: '导出结果缺少字段' })).toBeInViewport();
+  await page.getByRole('button', { name: '返回缺陷列表' }).click();
+  await expect(secondBug).toBeFocused();
+  await expect(secondBug).toBeInViewport();
 });
 
 test('task workspace keeps controls visible, filters consistently and uses mobile drill-in navigation', async ({ page }, testInfo) => {
@@ -616,4 +675,12 @@ test('task workspace keeps controls visible, filters consistently and uses mobil
   await expect(list).toBeVisible();
   await expect(longTask).toBeFocused();
   await expect(longTask).toHaveAttribute('aria-pressed', 'true');
+  await longTask.click();
+  await page.route('**/api/task-center/codex', route => route.fulfill({ json: { projects: [] } }));
+  await action.click();
+  await expect(page.getByRole('dialog')).toBeInViewport();
+  await expect(page.getByRole('button', { name: '立即执行' })).toBeDisabled();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+  await page.goBack();
+  await expect(longTask).toBeFocused();
 });

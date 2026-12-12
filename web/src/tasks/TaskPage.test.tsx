@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
 import { TaskPage } from './TaskPage.js';
 
 const task = { id: 'task-1', title: '<script>任务</script>', status: 'ready', revision: 7, contextVersion: 3, content: '修复登录', sessionIds: [], events: [], createdAt: '2026-09-27T00:00:00.000Z', updatedAt: '2026-09-27T00:00:00.000Z' };
@@ -12,12 +13,18 @@ function setup(permissions = ['work.execute'], data: unknown = snapshot, postSta
   sessionStorage.setItem('bugflow.sessionToken', 'test-token');
   const fetchMock = vi.fn().mockImplementation((path: string, init?: RequestInit) => Promise.resolve(new Response(JSON.stringify(init?.method === 'POST'
     ? postStatus === 200 ? {} : { message: '任务版本已变化' }
-    : path === '/api/bootstrap' ? { permissions } : data), { status: init?.method === 'POST' ? postStatus : 200 })));
+    : path === '/api/bootstrap' ? { permissions } : path === '/api/task-center/codex' ? { projects: [] } : data), { status: init?.method === 'POST' ? postStatus : 200 })));
   vi.stubGlobal('fetch', fetchMock);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><TaskPage /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/tasks']}><TaskPage /></MemoryRouter></QueryClientProvider>);
   return fetchMock;
 }
+
+// jsdom doesn't implement the native dialog methods.
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
 
 describe('TaskPage', () => {
   afterEach(() => { cleanup(); sessionStorage.clear(); location.hash = ''; vi.unstubAllGlobals(); });
@@ -28,6 +35,17 @@ describe('TaskPage', () => {
     expect(document.querySelector('script')).toBeNull();
     expect(screen.queryByRole('button', { name: '编辑任务' })).toBeNull();
     expect(screen.queryByRole('button', { name: '继续任务' })).toBeNull();
+  });
+
+  it('can dismiss the continuation sheet when no target is available', async () => {
+    const fetchMock = setup();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '继续任务' }));
+    await screen.findByText('未发现可用的 Agent 执行目标');
+    expect(screen.getByRole('button', { name: '立即执行' })).toHaveProperty('disabled', true);
+    await user.click(screen.getByRole('button', { name: '关闭' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 
   it('updates with the current revision and never retries a conflict', async () => {
@@ -98,6 +116,7 @@ describe('TaskPage browsing', () => {
 
   it('preserves selection when returning from the mobile detail and resets empty searches', async () => {
     const user = userEvent.setup();
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
     setup(['work.execute'], { ...snapshot, tasks: [task, { ...task, id: 'second', title: '第二个任务' }] });
     await user.click(await screen.findByRole('button', { name: /第二个任务/ }));
     expect(screen.getByRole('heading', { name: '第二个任务' })).toBeTruthy();

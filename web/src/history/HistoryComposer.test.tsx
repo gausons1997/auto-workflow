@@ -163,11 +163,16 @@ describe('HistoryComposer', () => {
     const selectedSession = { ...session, id: 'e'.repeat(64), model: 'gpt-6-sol', reasoningEffort: 'high', branch: 'main' };
     const writes = setup(undefined, false, projects, selectedSession);
     const user = userEvent.setup();
+    const showConfig = screen.getByRole('button', { name: '当前会话' });
+    expect(showConfig.getAttribute('aria-expanded')).toBe('false');
+    await user.click(showConfig);
+    expect(showConfig.getAttribute('aria-expanded')).toBe('true');
     const current = within(screen.getByLabelText('当前会话配置'));
     expect(current.getByText('gpt-6-sol · 高')).toBeTruthy();
     expect(current.getByTitle('/repo')).toBeTruthy();
     await user.type(screen.getByRole('textbox', { name: '发送消息' }), '保留草稿');
     await user.click(screen.getByRole('button', { name: /带上下文新开会话/ }));
+    expect(screen.queryByText(/消息将追加到原会话/)).toBeNull();
     await user.click(await screen.findByLabelText('工作目录：/repo'));
     await user.clear(screen.getByRole('textbox', { name: '工作目录' }));
     await user.type(screen.getByRole('textbox', { name: '工作目录' }), '/other-repo');

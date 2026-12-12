@@ -1,0 +1,81 @@
+.menu > summary, .menu .trigger {
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: #48546a;
+}
+.menu > summary:hover, .menu[open] > summary, .menu .trigger:active { background: #edf1f8; }
+.menu > summary > svg:last-child, .menu .trigger > svg:last-child { color: #79859a; }
+.menu .panel { overflow-wrap: anywhere; border-color: #dfe4ee; box-shadow: 0 8px 32px #1b325316; }
+.menu .panel :global(.tc-create-setting) input { width: 100%; margin-top: 5px; color: var(--text); font-size: 14px; }
+.menu .panel :global(.tc-model-card-header) button { display: grid; place-items: center; color: #526079; }
+.menu .panel :global(.tc-model-select-wrap) > span { display: flex; right: 8px; }
+.menu .panel :global(.tc-effort-track) input[type=range] { padding: 0; border: none; }
+.menu .panel :global(.tc-effort-track)::before { height: 6px; top: 16px; background: linear-gradient(to right, #315bea var(--tc-effort-progress), #e6ebf5 var(--tc-effort-progress)); }
+.menu .panel :global(.tc-directory-options) { grid-template-columns: minmax(0, 1fr); }
+.menu .panel :global(.tc-directory-options) button > span { white-space: nowrap; }
+
+.menu .trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  gap: 5px;
+  padding: 0 6px;
+  background: transparent;
+  border: 0;
+  font-weight: 500;
+  cursor: pointer;
+}
+.trigger span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:global(.tc-model-menu) .trigger, :global(.tc-model-menu).menu > summary { background: #f2f5fa; padding: 0 11px; border-radius: 16px; }
+.trigger :global(.tc-effort-label) { max-width: 35%; }
+.sheet {
+  position: fixed;
+  inset: auto 0 calc(100dvh - var(--viewport-height, 100dvh));
+  margin: 0 auto;
+  width: min(100%, 520px);
+  max-width: 100%;
+  max-height: calc(var(--viewport-height, 100dvh) - env(safe-area-inset-top) - 10px);
+  padding: 0;
+  border: 0;
+  border-radius: 22px 22px 0 0;
+  color: #182237;
+  background: white;
+  overscroll-behavior: contain;
+}
+.sheet::backdrop { background: #14213d55; }
+.sheet > header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 8px 20px;
+  border-bottom: 1px solid #ebeff6;
+  background: white;
+  font-size: 16px;
+}
+.sheet > header button { padding: 0 8px; min-height: 44px; border: none; background: transparent; color: #315bea; font-size: 15px; font-weight: 600; cursor: pointer; }
+.menu .sheet .panel {
+  position: static;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
+  overflow: visible;
+  border: 0;
+  box-shadow: none;
+}
+.sheet .panel :is(button, select, input:not([type=range])) { min-height: 44px; }
+.menu .sheet .panel :is(select, input:not([type=range])) { font-size: 16px; }
+.sheet .panel :global(.tc-actions) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sheet .panel :global(.tc-branch-options) { overscroll-behavior: contain; }
+.sheet .panel :global(.tc-model-card-header) button { width: 44px; }
+.sheet .panel :global(.tc-model-select-wrap) select { background: #f4f6fa; }
+@media (prefers-reduced-motion: no-preference) {
+  .sheet[open] { animation: slideUp 180ms ease-out; }
+  @keyframes slideUp { from { transform: translateY(60px); opacity: 0; } }
+}

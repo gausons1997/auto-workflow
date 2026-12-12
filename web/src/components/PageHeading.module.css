@@ -1,13 +1,18 @@
-.heading { min-height: 72px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 28px; border-bottom: 1px solid #eee; color: #303030; }
+.heading { min-height: 72px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 28px; border-bottom: 1px solid var(--line); color: var(--ink); background: #fff; }
 .title { min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; }
 .heading h1 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.5; letter-spacing: -.4px; }
-.heading p { margin: 0; color: #858585; font-size: 12px; line-height: 1.5; }
+.heading p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.heading .actions :global(.button) { width: auto; min-height: 34px; padding: 7px 12px; font-size: 12px; }
+.heading .actions :global(.button) { width: auto; min-height: 36px; padding: 7px 12px; font-size: 13px; }
+.mobileAction { display: none; }
 @media (max-width: 860px) {
-  .heading { padding: 14px 18px; }
-}
-@media (max-width: 600px) {
-  .title { flex-direction: column; align-items: flex-start; }
-  .actions { justify-content: flex-end; }
+  .heading { position: sticky; top: 0; z-index: 5; min-height: var(--mobile-header-height); padding: env(safe-area-inset-top) 10px 0; gap: 6px; flex-wrap: wrap; }
+  .mobileAction { display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: transparent; color: var(--ink); border-radius: 12px; cursor: pointer; }
+  .mobileAction svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+  .mobileAction:active { background: var(--surface-strong); }
+  .title { flex: 1; }
+  .heading p { display: none; }
+  .heading .actions :global(.button) { min-height: 40px; }
+  .heading:has(:global(#workbenchActions)) .actions { width: 100%; padding: 0 4px 10px; }
+  .heading:has(:global(#workbenchActions)) .title { min-height: 48px; align-items: center; }
 }

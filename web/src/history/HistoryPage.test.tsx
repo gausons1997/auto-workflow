@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HashRouter, Route, Routes } from 'react-router';
 import { HistoryPage } from './HistoryPage.js';
 
 const id = 'a'.repeat(64);
@@ -12,21 +13,45 @@ function renderHistory(route = '#history') {
   location.hash = route;
   sessionStorage.setItem('bugflow.sessionToken', 'test-token');
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><HistoryPage /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}>
+    <HashRouter><Routes>
+      <Route path="/history/:id?" element={<HistoryPage />} />
+      <Route path="*" element={<div />} />
+    </Routes></HashRouter>
+  </QueryClientProvider>);
 }
 
 describe('HistoryPage', () => {
   afterEach(() => { cleanup(); sessionStorage.clear(); location.hash = ''; vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
-  it('shows a safe session list and opens the existing hash address', async () => {
+  it('opens a safe session list and preserves its filters and focus on return', async () => {
     const fetchMock = vi.fn().mockImplementation((path: string) => Promise.resolve(new Response(JSON.stringify(path.startsWith('/api/agent-sessions?') ? list : { permissions: ['read'] }), { status: 200 })));
     vi.stubGlobal('fetch', fetchMock);
     renderHistory();
 
     const button = await screen.findByRole('button', { name: /不可信标题/ });
     expect(document.querySelector('script')).toBeNull();
-    await userEvent.setup().click(button);
-    expect(location.hash).toBe(`#history/${id}`);
+    const user = userEvent.setup();
+    const search = screen.getByRole('textbox', { name: '搜索会话' });
+    await user.type(search, '测试');
+    await user.click(button);
+    expect(location.hash).toBe(`#/history/${id}`);
+    await user.click(await screen.findByRole('button', { name: '返回会话列表' }));
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    expect(search).toHaveProperty('value', '测试');
+    expect(screen.queryByRole('button', { name: '返回会话列表' })).toBeNull();
+  });
+
+  it('returns to the list from a failed direct link without leaving history', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => path.startsWith(`/api/agent-sessions/${id}`)
+      ? Response.json({ message: '无权查看该会话' }, { status: 403 })
+      : Response.json(path.startsWith('/api/agent-sessions?') ? list : { permissions: ['read'] })));
+    renderHistory(`#history/${id}`);
+    await screen.findByRole('alert');
+    await userEvent.setup().click(screen.getByRole('button', { name: '返回会话列表' }));
+    expect(location.hash).toBe('#/history');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: /不可信标题/ })).toBeTruthy();
   });
 
   it('renders transcript text safely and keeps the composer read-only for a viewer', async () => {
@@ -50,9 +75,24 @@ describe('HistoryPage', () => {
     await screen.findByRole('button', { name: /不可信标题/ });
     await user.selectOptions(screen.getByLabelText('Agent'), 'codex');
     await user.type(screen.getByPlaceholderText('搜索会话…'), '回归');
-    await user.click(screen.getByRole('button', { name: '刷新会话' }));
+    await user.click(screen.getByRole('button', { name: '提交搜索' }));
 
     await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => String(path).includes('agent=codex') && String(path).includes('q=%E5%9B%9E%E5%BD%92'))).toBe(true));
+  });
+
+  it('can clear all filters when the session list has no matches', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => Response.json(path.startsWith('/api/agent-sessions?')
+      ? path.includes('agent=codex') ? { ...list, total: 0, sessions: [] } : list
+      : { permissions: ['read'] })));
+    renderHistory();
+    const user = userEvent.setup();
+    await screen.findByRole('button', { name: /不可信标题/ });
+    await user.type(screen.getByLabelText('搜索会话'), '回归');
+    await user.selectOptions(screen.getByLabelText('Agent'), 'codex');
+    await user.click(await screen.findByRole('button', { name: '清除筛选' }));
+    expect(await screen.findByRole('button', { name: /不可信标题/ })).toBeTruthy();
+    expect(screen.getByLabelText('Agent')).toHaveProperty('value', '');
+    expect(screen.getByLabelText('搜索会话')).toHaveProperty('value', '');
   });
 
   it.each([true, false])('labels remote excerpts without reporting corrupt records (has excerpt: %s)', async hasExcerpt => {

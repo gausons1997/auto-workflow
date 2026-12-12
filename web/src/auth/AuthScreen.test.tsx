@@ -56,7 +56,7 @@ describe('AuthScreen', () => {
     const reload = renderAuth();
     const user = userEvent.setup();
 
-    await user.click(await screen.findByText('首次使用？注册个人账号'));
+    await user.click(await screen.findByRole('button', { name: '首次使用？注册个人账号' }));
     await user.type(screen.getByLabelText('用户名（推荐使用邮箱）'), 'new-owner');
     await user.type(screen.getByLabelText('显示名称'), '新所有者');
     await user.type(screen.getByLabelText('密码（12–128 位）'), 'long-enough-password');
@@ -65,6 +65,16 @@ describe('AuthScreen', () => {
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(sessionStorage.getItem('bugflow.sessionToken')).toBe('registered-token');
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/register', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('only reveals the password on request and masks it again when switching modes', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ google: false }))));
+    renderAuth();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '显示密码' }));
+    expect(screen.getByLabelText('密码').getAttribute('type')).toBe('text');
+    await user.click(screen.getByRole('button', { name: '首次使用？注册个人账号' }));
+    expect(screen.getByLabelText('密码（12–128 位）').getAttribute('type')).toBe('password');
   });
 
   it('shows Google SSO when configured', async () => {
