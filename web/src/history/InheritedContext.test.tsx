@@ -13,8 +13,9 @@ const preview: ContextPreviewResponse = {
   stats: { users: 1, assistants: 1, tools: 0, references: 0, images: 1, unavailableImages: 0, truncatedMessages: 0, unsupportedBlocks: 0 },
   excerpts: [{ record: 1, source, role: 'user', text: '查看截图' }]
 };
-function mount(selectedInfo = info) {
+function mount(selectedInfo = info, historyId?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (historyId) client.setQueryData(['task-center', 'snapshot'], { sessions: [{ id: source, source: 'agentExecution', deviceId: 'local', historyId }] });
   const view = (sessionId: string, metadata: InheritedContextInfo) => <QueryClientProvider client={client}><InheritedContext id={sessionId} info={metadata} /></QueryClientProvider>;
   const result = render(view(id, selectedInfo));
   return { ...result, update: (metadata: InheritedContextInfo, sessionId = id) => result.rerender(view(sessionId, metadata)) };
@@ -56,6 +57,18 @@ describe('InheritedContext', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '查看上下文明细' }));
+  });
+
+  it('links local task executions to their readable transcript and shows task references directly', async () => {
+    const historyId = 'd'.repeat(64);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...preview, messages: [{ role: 'reference', source: 'task:1', record: 1, text: '**保留约束**' }] })));
+    mount(info, historyId);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /接续自 原始问题/ }));
+    expect(screen.getByRole('link', { name: '原始问题' }).getAttribute('href')).toBe(`#history/${historyId}`);
+    await user.click(await screen.findByRole('button', { name: '查看上下文明细' }));
+    expect(screen.getByText('保留约束').tagName).toBe('STRONG');
+    expect(screen.queryByText('工具输出')).toBeNull();
   });
 
   it('shows a retry on failure and loads subsequent records only from the drawer', async () => {

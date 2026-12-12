@@ -36,9 +36,11 @@ function pathForHash(hash: string) {
 const initialPath = pathForHash(location.hash);
 if (initialPath) history.replaceState(history.state, '', initialPath);
 
-function RouteRefresh({ children }: { children: React.ReactNode }) {
+function HistoryRoute() {
   const location = useLocation();
-  return <div key={location.pathname}>{children}</div>;
+  const { taskId, id } = useParams();
+  const fromTask = id && typeof location.state?.fromTask === 'string' ? location.state.fromTask : undefined;
+  return <section className="page history-page"><div key={location.pathname}><HistoryPage taskId={taskId || fromTask} /></div></section>;
 }
 
 function SettingsPage() {
@@ -128,8 +130,9 @@ function createRouter() {
     { path: 'inbox', element: <section className="page task-center"><TaskAuxPage key="inbox" /></section> },
     { path: 'devices', element: <section className="page task-center"><TaskAuxPage key="devices" /></section> },
     { path: 'workbench', element: <section className="page"><WorkbenchPage /></section> },
-    { path: 'history', element: <section className="page history-page"><RouteRefresh><HistoryPage /></RouteRefresh></section> },
-    { path: 'history/:id', element: <section className="page history-page"><RouteRefresh><HistoryPage /></RouteRefresh></section> },
+    { path: 'history', element: <HistoryRoute /> },
+    { path: 'history/task/:taskId', element: <HistoryRoute /> },
+    { path: 'history/:id', element: <HistoryRoute /> },
     { path: 'settings', element: <Navigate to="/settings/assignment" replace /> },
     { path: 'settings/:section', element: <SettingsPage /> },
     { path: '*', element: <Navigate to="/tasks" replace /> }

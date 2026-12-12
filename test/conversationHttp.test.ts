@@ -10,11 +10,11 @@ import { createApp } from '../scripts/testing/database.js';
 import { openDatabase } from '../scripts/testing/database.js';
 import { freezeSnapshot } from '@auto-workflow/context-engine';
 import { detachSnapshot } from '@auto-workflow/context-engine/detached-bundle';
-import type { Device, Execution } from '../shared/taskTypes.js';
+import type { Device, Execution, Task } from '../shared/taskTypes.js';
 
 interface ApiData {
   token?: string; sessions?: Array<{ id: string }>; sessionId?: string; execution?: Execution | null;
-  total?: number; [key: string]: unknown;
+  total?: number; tasks?: Task[]; [key: string]: unknown;
 }
 
 test('authenticated HTTP and real ACP subprocess support new conversation, two turns and switching back', async t => {
@@ -167,4 +167,19 @@ test('remote original-session HTTP enforces authentication and keeps execution o
   assert.equal(mismatch.status, 403);
   assert.equal((await req('/api/task-center/execution-action', 'POST', { action: 'stop', executionId: first.data.executionId }, token)).status, 200);
   assert.equal((await req(route, 'GET', undefined, token)).data.execution?.status, 'interrupted');
+
+  const task = (await req('/api/task-center', 'GET', undefined, token)).data.tasks?.find(item => item.id === first.data.taskId);
+  assert.ok(task);
+  const continuation = { taskId: task.id, revision: task.revision, sourceSessionId: id, requestId: randomUUID(), targetAgent: 'codex', message: '接着核对' };
+  const endpoint = '/api/task-center/continue';
+  assert.equal((await req(endpoint, 'POST', continuation)).status, 401);
+  assert.equal((await req(endpoint, 'POST', continuation, viewer)).status, 403);
+  const continued = await req(endpoint, 'POST', continuation, token);
+  assert.equal(continued.status, 202, JSON.stringify(continued.data));
+  assert.equal(continued.data.taskId, task.id);
+  assert.ok(continued.data.sessionId && continued.data.sessionId !== id);
+  const job = (await req(`/api/agent-sessions/${continued.data.sessionId}/continue`, 'GET', undefined, token)).data.execution;
+  assert.equal(job?.status, 'queued');
+  assert.equal(job?.deviceId, 'remote');
+  assert.equal(job?.remoteContext?.sourceSessionId, id);
 });

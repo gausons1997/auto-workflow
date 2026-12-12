@@ -1,7 +1,8 @@
 import { PageHeading } from '../components/PageHeading.js';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { apiRequest, hasSessionToken } from '../api/client.js';
+import styles from './TaskChat.module.css';
 import { HistoryComposer } from './HistoryComposer.js';
 import { InheritedContext } from './InheritedContext.js';
 import { HistoryTranscript } from './HistoryTranscript.js';
@@ -9,6 +10,8 @@ import { canContinueHistory } from './historyCapabilities.js';
 import type { HistoryMessage, Session, TaskCenterData } from '../../../shared/taskTypes.js';
 import { useTaskCenterUpdates } from '../tasks/taskCenterUpdates.js';
 import type { InheritedContextInfo } from '../../../shared/contextPreviewTypes.js';
+
+const TaskChat = lazy(() => import('./TaskChat.js'));
 
 interface HistorySession extends Session { createdAt: string; messageCount: number }
 interface HistoryDetailResponse { session: HistorySession; messages: HistoryMessage[]; total: number; inherited?: InheritedContextInfo }
@@ -86,7 +89,7 @@ function HistoryDetail({ id, canExecute }: { id: string; canExecute: boolean }) 
   </div>;
 }
 
-export function HistoryPage() {
+export function HistoryPage({ taskId }: { taskId?: string }) {
   const queryClient = useQueryClient();
   const [route, setRoute] = useState(currentRoute);
   const [filters, setFilters] = useState<HistoryFilters>({ offset: 0, agent: '', query: '', workspace: '' });
@@ -105,7 +108,7 @@ export function HistoryPage() {
   const list = useQuery({
     queryKey: ['history', 'list', filters],
     queryFn: ({ signal }) => apiRequest<HistoryListResponse>(`/api/agent-sessions?${new URLSearchParams({ offset: String(filters.offset), limit: '30', agent: filters.agent, q: filters.query, workspace: filters.workspace })}`, { signal }),
-    enabled: route.active && hasSessionToken(),
+    enabled: route.active && !taskId && hasSessionToken(),
     refetchOnWindowFocus: false
   });
   const identity = useQuery({
@@ -115,6 +118,19 @@ export function HistoryPage() {
     refetchOnWindowFocus: false
   });
   if (!route.active) return null;
+  const canExecute = identity.data?.permissions.includes('work.execute') === true;
+  if (taskId) {
+    const task = snapshot.data?.tasks.find(item => item.id === taskId);
+    return <div className={styles.page}>
+      <PageHeading title="继续任务"><button type="button" className="button secondary" onClick={() => window.dispatchEvent(new CustomEvent('bugflow:open-task', { detail: { taskId } }))}>返回任务</button></PageHeading>
+      {route.id ? <HistoryDetail key={route.id} id={route.id} canExecute={canExecute} />
+        : snapshot.isPending || identity.isPending ? <p role="status">正在读取任务…</p>
+        : snapshot.isError || identity.isError ? <p role="alert">{snapshot.error?.message || identity.error?.message} <button type="button" onClick={() => { void snapshot.refetch(); void identity.refetch(); }}>重试</button></p>
+        : !task ? <p role="alert">未找到任务。</p>
+        : !canExecute ? <p role="alert">只读成员无法继续任务。</p>
+        : <Suspense fallback={<p role="status">正在打开会话…</p>}><TaskChat task={task} data={snapshot.data} /></Suspense>}
+    </div>;
+  }
   const data = list.data;
   const changeFilters = (next: Partial<HistoryFilters>) => {
     setFilters(previous => ({ ...previous, ...next, offset: 0 }));
@@ -154,7 +170,7 @@ export function HistoryPage() {
           <button className="button secondary" type="button" disabled={!data || data.offset + data.limit >= data.total} aria-label="下一页" onClick={() => setFilters(previous => ({ ...previous, offset: previous.offset + 30 }))}>→</button></div>
         <details className="history-source-details"><summary>数据来源</summary><p className="history-meta">{sourceText}</p></details>
       </aside>
-      {route.id ? <HistoryDetail key={route.id} id={route.id} canExecute={identity.data?.permissions.includes('work.execute') === true} /> : <div className="history-detail" aria-live="polite"><div className="history-empty"><span>◎</span><h2>从一个会话开始</h2><p>选择历史会话，查看对话与工作过程</p></div></div>}
+      {route.id ? <HistoryDetail key={route.id} id={route.id} canExecute={canExecute} /> : <div className="history-detail" aria-live="polite"><div className="history-empty"><span>◎</span><h2>从一个会话开始</h2><p>选择历史会话，查看对话与工作过程</p></div></div>}
     </div>
   </>;
 }

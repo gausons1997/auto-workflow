@@ -405,7 +405,9 @@ pnpm context:bundle -- import-snapshot /absolute/output/handoff-1 /absolute/impo
 
 导航中的“Agent 历史会话”（`#history`）保留独立的会话列表、筛选和阅读界面。任务中心内的“未归属会话”用于预览历史、关联已有任务或从会话创建任务。历史会话关联后按原始时间回填，关联操作本身保留在当前时间。解除或移动关联保留原始记录，并检查任务版本及未结束的执行、交接。
 
-执行完成后任务进入“待验收”，用户确认后才标记完成。“继续任务”通过已有执行通道创建新会话，携带任务上下文、所选来源的已同步片段（若可用）和补充指令；它不会恢复原会话的 Agent 内部状态。新会话自动归属原任务并保留接续来源。远端会话仍以连接器同步的片段为准，界面明确标示部分记录。
+执行完成后任务进入“待验收”，用户确认后才标记完成。点击“继续任务”直接进入聊天页（`/history/task/:taskId`），默认带上任务内容和最近更新的可用关联会话。展开“查看历史上下文”可阅读任务和对话、改选来源或只带任务内容。没有关联会话时仅使用任务内容。运行配置默认收起，优先沿用来源设备、Agent 和工作目录。来源执行目标不可用时需明确改选，远端目录仍需遵守设备授权要求。
+
+打开页面和查看记录不会新建会话或提交执行。首次发送消息后，工作台在原任务下新建会话，按上文的会话交接机制传递历史参考资料。可展开“接续自”查看继承内容和明细。远端历史在网页上仅展示已同步的记录，完整历史由来源连接器读取。本机执行找不到原始会话文件但有已保存的执行片段时，会标注为部分记录。
 
 ### 在网页继续原历史会话
 
@@ -429,6 +431,7 @@ pnpm context:bundle -- import-snapshot /absolute/output/handoff-1 /absolute/impo
 | `GET /api/sessions/:id/records` | 原始记录 |
 | `GET /api/agent-sessions` | 工作台历史会话列表 |
 | `GET /api/agent-sessions/:id` | 工作台历史会话详情 |
+| `POST /api/task-center/continue` | 提交任务接续的首条消息，传入 taskId、revision、sourceSessionId（空字符串表示仅任务）、requestId、targetAgent、message 及可选运行配置，返回 sessionId 和 taskId |
 | `POST /api/sessions/:id/continue-as-new` | 带上下文新开会话；传入 requestId、targetAgent、可选 message |
 | `GET /api/conversations` | 工作台创建的新会话 |
 | `GET /api/conversations/:id/inherited` | 原始继承记录，供连接器分页读取 |

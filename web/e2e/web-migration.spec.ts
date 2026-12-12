@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { prepareSessionImage } from '../../src/historyImages.js';
 import { connectDeviceUpdates } from '../../src/deviceControlClient.js';
 import type { SendExecutionFeedback } from '../../shared/realtime.js';
+import type { TaskCenterData } from '../../shared/taskTypes.js';
 
 const password = 'Test-Web-E2E-Password-2026';
 
@@ -616,4 +617,65 @@ test('task workspace keeps controls visible, filters consistently and uses mobil
   await expect(list).toBeVisible();
   await expect(longTask).toBeFocused();
   await expect(longTask).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('continuing a task opens a mobile chat and carries its history only on send', async ({ page, request }, testInfo) => {
+  const auth = await request.post('/api/auth/login', { data: { username: 'owner', password } });
+  const { token } = await auth.json() as { token: string };
+  const headers = { Authorization: `Bearer ${token}` };
+  const snapshot = async () => (await (await request.get('/api/task-center', { headers })).json()) as TaskCenterData;
+  const deviceId = 'task-chat-remote', cwd = '/remote/chat';
+  const excerpt = '已定位到导出列映射', title = '修复报表导出', constraint = '旧版模板需保持兼容';
+  const heartbeat = await request.post('/api/task-center', { headers, data: {
+    action: 'heartbeat', deviceId, name: '接续测试机', agents: ['codex'],
+    codexProjects: [{ id: 'chat-project', name: '报表项目', cwd, agent: 'codex' }],
+    sessions: [{ nativeId: crypto.randomUUID(), title: '上轮排查', agent: 'codex', cwd, excerpt,
+      remoteHistory: { offset: 0, total: 1, truncated: false, sourcePartial: false, messages: [{ role: 'assistant', text: excerpt }] } }]
+  } });
+  expect(heartbeat.ok()).toBeTruthy();
+  const source = (await snapshot()).sessions.find(session => session.deviceId === deviceId)!;
+  const created = await request.post('/api/task-center', { headers, data: { action: 'create', content: `${title}\n\n${constraint}`, sessionId: source.id } });
+  expect(created.ok()).toBeTruthy();
+  const { taskId } = await created.json() as { taskId: string };
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  await page.getByRole('button', { name: new RegExp(title) }).click();
+  await page.getByRole('button', { name: '继续任务', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/history/task/${taskId}$`));
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: '执行位置' })).toHaveCount(0);
+  const input = page.getByRole('textbox', { name: '发送消息' });
+  const send = page.getByRole('button', { name: '发送消息' });
+  await expect(input).toBeInViewport();
+  await expect(send).toBeDisabled();
+  await input.fill('补充回归测试');
+  await expect(send).toBeEnabled();
+  await page.getByRole('button', { name: /查看历史上下文/ }).click();
+  await expect(page.getByText(constraint, { exact: true })).toBeVisible();
+  await expect(page.getByText(excerpt, { exact: true })).toBeVisible();
+  await expect(input).toHaveValue('补充回归测试');
+  await expect(send).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('task-chat-mobile.png') });
+  const before = await snapshot();
+  expect(before.tasks.find(task => task.id === taskId)?.sessionIds).toEqual([source.id]);
+  expect(before.executions.filter(job => job.taskId === taskId)).toHaveLength(0);
+
+  await send.click();
+  await expect(page).toHaveURL(/\/history\/[a-f0-9]{64}$/);
+  await expect(input).toBeInViewport();
+  await expect(page.getByRole('button', { name: '返回任务' })).toBeVisible();
+  const sessionId = new URL(page.url()).pathname.split('/').at(-1);
+  const after = await snapshot();
+  expect(after.tasks.find(task => task.id === taskId)?.sessionIds).toEqual([source.id, sessionId]);
+  expect(after.executions.filter(job => job.taskId === taskId)).toMatchObject([{
+    conversationId: sessionId, sourceSessionId: source.id, deviceId, cwd, userMessage: '补充回归测试', status: 'queued'
+  }]);
+  await page.getByRole('button', { name: /接续自 上轮排查/ }).click();
+  await page.getByRole('button', { name: '查看上下文明细' }).click();
+  const drawer = page.getByRole('dialog', { name: '继承上下文明细' });
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText(constraint);
+  await expect(drawer).toContainText(excerpt);
 });
