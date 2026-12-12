@@ -75,7 +75,7 @@ export function normalizedContextPreview(entries: ContextEntry[], offset = 0, li
     const callId = metadata.callId || [protocol.call_id, protocol.tool_use_id, protocol.id].find((value): value is string => typeof value === 'string');
     if (index >= offset && index < offset + limit) messages.push({
       record: index + 1, source: entry.source, ...(entry.line ? { line: entry.line } : {}),
-      role: ['user', 'assistant', 'tool_call', 'tool_result'].includes(entry.role) ? entry.role : 'tool_result',
+      role: ['user', 'assistant', 'tool_call', 'tool_result'].includes(entry.role) ? entry.role : 'reference',
       text: body, ...(images.length ? { images } : {}), ...(truncated ? { truncated: true } : {}),
       ...(name ? { name: safeText(name).slice(0, 200) } : {}), ...(callId ? { callId: safeText(callId).slice(0, 200) } : {}),
       ...(metadata.phase ? { phase: metadata.phase } : {}), ...(entry.turnId ? { turnId: entry.turnId } : {}), ...(entry.timestamp ? { timestamp: entry.timestamp } : {})

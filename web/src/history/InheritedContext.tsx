@@ -1,9 +1,10 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import type { TaskCenterData } from '../../../shared/taskTypes.js';
 import type { ContextPreviewResponse, InheritedContextInfo } from '../../../shared/contextPreviewTypes.js';
 import { apiRequest } from '../api/client.js';
-import { renderMessages } from '../components/historyView.js';
+import { renderImages, renderMarkdown, renderMessages } from '../components/historyView.js';
 import styles from './InheritedContext.module.css';
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -37,7 +38,9 @@ function ContextDrawer({ preview, sourceTitle, close }: { preview: ReturnType<ty
       <div className={styles.transcript}>
         {messages.map(message => <section className={styles.record} key={message.record} aria-label={`记录 ${message.record}`}>
           <div className={styles.origin}>记录 {message.record} · {roleLabel(message.role)} · {message.source}{message.line ? ` · 第 ${message.line} 行` : ''}</div>
-          <div dangerouslySetInnerHTML={{ __html: renderMessages([message]) }} />
+          {message.role === 'reference'
+            ? <div className="history-markdown" dangerouslySetInnerHTML={{ __html: renderMarkdown(message.text) + renderImages(message.images) }} />
+            : <div dangerouslySetInnerHTML={{ __html: renderMessages([message]) }} />}
         </section>)}
         {preview.isError && <p role="alert">加载失败：{errorMessage(preview.error)}</p>}
       </div>
@@ -68,7 +71,9 @@ function ContextCard({ id, info }: Props) {
   const remote = info.availability === 'remote';
   const pending = info.availability === 'pending';
   const title = info.sourceTitle || '原会话';
-  const sourceLink = info.sourceSessionId && /^[a-f0-9]{64}$/.test(info.sourceSessionId) ? `#history/${info.sourceSessionId}` : undefined;
+  const source = useQueryClient().getQueryData<TaskCenterData>(['task-center', 'snapshot'])?.sessions?.find(item => item.id === info.sourceSessionId);
+  const historyId = source?.deviceId === 'local' && ['agentExecution', 'codexExecution'].includes(source.source || '') ? source.historyId : info.sourceSessionId;
+  const sourceLink = historyId && /^[a-f0-9]{64}$/.test(historyId) ? `#history/${historyId}` : undefined;
   const status = pending ? '正在准备上下文' : remote ? info.coverage ? '来源设备已准备上下文' : '上下文在来源设备，实际携带量待回报' : '上下文已准备';
   const scope = info.coverage ? `${info.coverage.records} 条记录 · ${info.coverage.images} 张图片` : remote || pending ? '完整记录数量待确认' : `${info.count} 条记录`;
   return <>

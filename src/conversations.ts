@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { taskContent } from '../shared/taskContent.js';
-import type { AgentProject, Execution, HistoryMessage, RemoteContextHandoff, Session, TaskCenterData } from '../shared/taskTypes.js';
-import { cleanContextEntries, contextPrompt, freezeContext, readContext, type ContextDelivery, type ContextEntry, type SessionContext } from './contextCompiler.js';
+import type { AgentProject, Execution, HistoryMessage, RemoteContextHandoff, Session, Task, TaskCenterData } from '../shared/taskTypes.js';
+import { cleanContextEntries, contextPrompt, freezeContext, readContext, type CompiledContext, type ContextDelivery, type ContextEntry, type SessionContext } from './contextCompiler.js';
 import type { SummaryResult } from './contextModelSummary.js';
 import { normalizedContextPreview } from './contextPreview.js';
 import type { InheritedContextInfo } from '../shared/contextPreviewTypes.js';
@@ -56,6 +56,11 @@ interface ConversationInput {
   directoryRequestId?: unknown;
   model?: unknown;
   reasoningEffort?: unknown;
+}
+interface TaskContinuation {
+  taskId: string;
+  revision: number;
+  sourceSessionId: string;
 }
 interface ConversationSource {
   session: Session;
@@ -122,7 +127,23 @@ export function createConversations({ database, tenantId, history, delivery, exe
       ...(job.output ? [{ role: 'assistant', text: job.output, timestamp: job.updatedAt, turnId: job.id }] : [])
     ]);
   }
-  async function source(id: string): Promise<ConversationSource> {
+  function checkedTask(data: TaskCenterData, input: TaskContinuation, requestId: string) {
+    const task = data.tasks.find(item => item.id === input.taskId);
+    if (!task) throw httpError(404, '任务不存在');
+    if (task.revision !== input.revision) throw httpError(409, '任务已更新，请刷新后继续');
+    if (input.sourceSessionId && !task.sessionIds.includes(input.sourceSessionId)) throw httpError(400, '接续来源必须属于当前任务');
+    if (task.status === 'completed') throw httpError(409, '请先重新打开已完成的任务');
+    if (task.status === 'running' || busy(data, task.id)) throw httpError(409, '任务已有执行或交接，请先处理，结果未知时请核对原会话');
+    if (data.executions.some(job => job.requestId === requestId)) throw httpError(409, '发送标识已用于另一条消息');
+    return task;
+  }
+  function taskSnapshot(task: Task, origin: ConversationSource) {
+    const source = `task:${task.id}`;
+    const text = `任务状态：${task.status}；任务版本：${task.revision}；上下文版本：${task.contextVersion}\n${taskContent(task)}`;
+    return freezeContext([{ role: 'reference', text: String(clean({ text }).text || ''), source },
+      ...origin.entries.filter(entry => entry.source !== source)], origin.sources, origin.partial);
+  }
+  async function source(id: string, allowExecutionExcerpt = false): Promise<ConversationSource> {
     const data = read(), own = managed(id, data);
     if (own) {
       if (own.preparationError) throw httpError(409, own.preparationError);
@@ -150,12 +171,45 @@ export function createConversations({ database, tenantId, history, delivery, exe
     }
     const catalog = await history.catalog();
     const original = catalog.sessions.find(session => session.id === id || (saved && session.sessionId === saved.nativeId && session.agent === saved.agent));
+    if (!original && allowExecutionExcerpt && saved?.deviceId === 'local' && (saved.source === 'agentExecution' || saved.source === 'codexExecution') && saved.excerpt?.trim()) {
+      const text = `未找到原始会话，仅包含工作台保存的部分执行记录。\n${saved.excerpt}`;
+      return { session: saved, entries: [{ role: 'reference', text: String(clean({ text }).text || ''), source: id }], sources: [id], partial: true, aliases: [id] };
+    }
     if (!original) throw httpError(404, '会话来源不存在或无法读取');
     const owner = data.sessions.find(session => session.source === 'conversation' && session.deviceId === 'local' && session.agent === original.agent && session.nativeId === original.sessionId);
     if (owner) return source(owner.id);
     const result = await readContext(delivery, original.id);
     const aliases = [id, original.id, ...data.sessions.filter(session => session.deviceId === 'local' && session.agent === original.agent && session.nativeId === original.sessionId).map(session => session.id)];
     return { session: { ...original, deviceId: 'local' }, ...result, sources: [original.id], aliases };
+  }
+  async function compileFirstMessage(snapshot: SessionContext, message: string, deviceId: string, contextSourceDeviceId?: string) {
+    if (deviceId === 'local' && (!contextSourceDeviceId || contextSourceDeviceId === 'local')) {
+      return contextPrompt(snapshot, message, contextRoot, 120000, true, summarize);
+    }
+  }
+  function queueMessage(data: TaskCenterData, task: Task, session: ManagedSession, snapshot: SessionContext, requestId: string, message: string, compiled?: CompiledContext) {
+    const first = !session.nativeId;
+    const remote = first && (session.contextSourceDeviceId || session.deviceId) !== 'local' ? remoteSource(session, data) : null;
+    const job: Execution = { id: randomUUID(), requestId, conversationId: session.id, sourceSessionId: session.sourceSessionId, ...(first ? { contextSourceDeviceId: session.contextSourceDeviceId } : {}), contextId: session.contextId, contextDigest: snapshot.digest,
+      contextCompacted: compiled?.compacted ?? false, taskId: task.id, contextVersion: task.contextVersion, userMessage: message, prompt: compiled?.prompt ?? message,
+      ...(compiled?.preparedBrief ? { contextBrief: compiled.preparedBrief } : {}),
+      ...(compiled?.markdownPath ? {
+        contextMarkdownPath: compiled.markdownPath,
+        contextCoverage: { records: cleanContextEntries(snapshot.entries).length, images: compiled.images.length, partial: snapshot.partial }
+      } : {}),
+      ...(remote ? { remoteContext: { ...remote, contextDigest: snapshot.digest } } : {}),
+      ...(compiled?.images.length ? { promptImages: compiled.images } : {}),
+      agent: session.agent, agentLabel: session.agentLabel, deviceId: session.deviceId, cwd: session.cwd, projectId: session.projectId, directoryRequestId: session.directoryRequestId, appServerProjectId: session.appServerProjectId, protocol: session.protocol, model: session.model || null, reasoningEffort: session.reasoningEffort || null,
+      ...(session.nativeId ? session.protocol === 'acp' ? { resumeSessionId: session.nativeId } : { resumeThreadId: session.nativeId } : {}),
+      title: session.title, status: 'queued', createdAt: now(), updatedAt: now(), output: '', message: '已提交消息', sessionId: null, threadId: null, turnId: null };
+    data.executions.push(job);
+    session.pendingMessage = ''; session.pendingRequestId = null; session.status = 'queued'; session.updatedAt = now();
+    task.status = 'running'; task.revision++;
+    return job;
+  }
+  function launch(job: Execution) {
+    if (job.deviceId === 'local' && job.contextSourceDeviceId && job.contextSourceDeviceId !== 'local') return;
+    execution.launch(job);
   }
   let preparing = false, closed = false;
   const service = {
@@ -335,8 +389,15 @@ export function createConversations({ database, tenantId, history, delivery, exe
       if (unresolved) return { executions, execution: { ...unresolved, message: '来源执行结果待核对，确认结束后将自动继续准备上下文', prompt: '' } };
       return { executions, execution: session.preparationError ? { status: 'failed', message: session.preparationError, prompt: session.pendingMessage || '' } : session.status === 'preparing' ? { status: 'queued', message: '等待来源本轮结束，随后自动带上上下文', prompt: '' } : executions.at(-1) || null };
     },
-    async create(id: string, input: ConversationInput, actor: { id?: string } = {}) {
-      const requestId = requestKey(input), message = messageText(input.message, true);
+    async continueTask(input: ConversationInput & { taskId?: unknown; revision?: unknown; sourceSessionId?: unknown }, actor: { id?: string } = {}) {
+      if (typeof input?.taskId !== 'string' || !input.taskId.trim() || input.taskId.length > 250) throw httpError(400, '任务标识无效');
+      if (typeof input.revision !== 'number' || !Number.isSafeInteger(input.revision) || input.revision < 1) throw httpError(400, '任务版本无效');
+      if (typeof input.sourceSessionId !== 'string' || input.sourceSessionId.length > 250) throw httpError(400, '接续来源无效');
+      const { taskId, revision, sourceSessionId } = input;
+      return this.create(sourceSessionId || `task:${taskId}`, input, actor, { taskId, revision, sourceSessionId });
+    },
+    async create(id: string, input: ConversationInput, actor: { id?: string } = {}, continuation?: TaskContinuation) {
+      const requestId = requestKey(input), message = messageText(input.message, !continuation);
       if (typeof input.targetAgent !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(input.targetAgent)) throw httpError(400, '请选择目标 Agent');
       const targetAgent = input.targetAgent;
       if (input.deviceId !== undefined && (typeof input.deviceId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(input.deviceId))) throw httpError(400, '目标设备格式无效');
@@ -351,16 +412,22 @@ export function createConversations({ database, tenantId, history, delivery, exe
       const directoryRequestId = typeof input.directoryRequestId === 'string' ? input.directoryRequestId : '';
       const model = typeof input.model === 'string' ? input.model.trim() : '';
       const reasoningEffort = typeof input.reasoningEffort === 'string' ? input.reasoningEffort.trim() : '';
-      const fingerprint = createHash('sha256').update(JSON.stringify([id, targetAgent, targetDeviceId, projectId, requestedCwd, directoryRequestId, model, reasoningEffort, message])).digest('hex');
-      const repeated = read().sessions.find(session => session.createRequestId === requestId);
+      const fingerprint = createHash('sha256').update(JSON.stringify([continuation || id, targetAgent, targetDeviceId, projectId, requestedCwd, directoryRequestId, model, reasoningEffort, message])).digest('hex');
+      const initial = read();
+      const repeated = initial.sessions.find(session => session.createRequestId === requestId);
       if (repeated) {
         if (repeated.createFingerprint !== fingerprint) throw httpError(409, '发送标识已用于另一请求');
-        if (message && repeated.status !== 'preparing') await this.send(repeated.id, { requestId, message });
+        if (!continuation && message && repeated.status !== 'preparing') await this.send(repeated.id, { requestId, message });
         return { sessionId: repeated.id, taskId: repeated.taskId };
       }
       // Execution completion can race both source capture and target discovery.
-      const sourceRevisions = new Map(read().tasks.map(task => [task.id, task.revision]));
-      const origin = await source(id);
+      const sourceRevisions = !continuation && new Map(initial.tasks.map(task => [task.id, task.revision]));
+      const requestedTask = continuation && checkedTask(initial, continuation, requestId);
+      const taskOnly = requestedTask && !continuation?.sourceSessionId;
+      const origin: ConversationSource = taskOnly ? {
+        session: { id, deviceId: 'local', agent: targetAgent, title: requestedTask.title, cwd: '', updatedAt: requestedTask.updatedAt },
+        entries: [], sources: [id], partial: false, aliases: []
+      } : await source(id, Boolean(continuation));
       const originDeviceId = origin.session.deviceId || 'local';
       const allProjects = (await execution.targets()).projects.filter(project => (project.agent || 'codex') === targetAgent && project.deviceId === (targetDeviceId || originDeviceId));
       const project = projectId ? allProjects.find(item => item.id === projectId) : allProjects.find(item => item.cwd === origin.session.cwd) || allProjects[0];
@@ -368,7 +435,7 @@ export function createConversations({ database, tenantId, history, delivery, exe
       const deviceId = project.deviceId || 'local';
       const sourceDeviceId = originDeviceId;
       const contextSourceDeviceId = origin.session.source === 'conversation' && (origin.session.contextTransferred || origin.session.contextSourceDeviceId === 'local') ? 'local' : sourceDeviceId;
-      if (deviceId !== sourceDeviceId && !requestedCwd) throw httpError(400, '跨设备交接请明确选择目标设备的工作目录');
+      if (!taskOnly && deviceId !== sourceDeviceId && !requestedCwd) throw httpError(400, '跨设备交接请明确选择目标设备的工作目录');
       const selectedModel = (project.models || []).find(item => item.id === (model || project.defaultModel));
       if (model && !selectedModel) throw httpError(400, '所选模型不属于目标 Agent');
       const efforts = selectedModel?.reasoningEfforts?.length ? selectedModel.reasoningEfforts : project.reasoningEfforts || [];
@@ -382,37 +449,43 @@ export function createConversations({ database, tenantId, history, delivery, exe
         try { cwd = await realpath(cwd); if (!(await stat(cwd)).isDirectory()) throw new Error(); }
         catch { throw httpError(409, '目标工作目录已不可用'); }
       }
-      let snapshot = freezeContext(origin.entries, origin.sources, origin.partial);
+      // Task continuation commits the session and first message together, after all asynchronous preparation.
+      const prepared = requestedTask && taskSnapshot(requestedTask, origin);
+      const compiled = prepared && await compileFirstMessage(prepared, message, deviceId, contextSourceDeviceId);
       const result = database.mutateTaskCenter(tenantId, data => {
         const duplicate = data.sessions.find(session => session.createRequestId === requestId);
         if (duplicate) {
           if (duplicate.createFingerprint !== fingerprint) throw httpError(409, '发送标识已用于另一请求');
-          return { sessionId: duplicate.id, taskId: duplicate.taskId, duplicate: true };
+          return { sessionId: duplicate.id, taskId: duplicate.taskId, job: undefined };
         }
-        let task = data.tasks.find(candidate => candidate.sessionIds.some(sessionId => origin.aliases.includes(sessionId)));
-        if (task) {
+        let task = continuation ? checkedTask(data, continuation, requestId)
+          : data.tasks.find(candidate => candidate.sessionIds.some(sessionId => origin.aliases.includes(sessionId)));
+        if (!continuation && task) {
           const taskId = task.id;
           if (data.executions.some(job => job.taskId === taskId && job.status === 'unknown')) throw httpError(409, '来源执行结果待核对，请先核对原会话');
         }
-        const waiting = task && (busy(data, task.id) || sourceRevisions.get(task.id) !== task.revision);
+        const waiting = sourceRevisions && task && (busy(data, task.id) || sourceRevisions.get(task.id) !== task.revision);
+        const snapshot = prepared || (task ? taskSnapshot(task, origin) : freezeContext(origin.entries, origin.sources, origin.partial));
         if (!task) {
           task = { id: randomUUID(), title: origin.session.title, content: origin.session.title, status: 'ready', revision: 1, contextVersion: 1, sessionIds: [id], events: [], createdAt: now(), updatedAt: now() };
           data.tasks.push(task);
-        } else {
-          const taskId = task.id;
-          snapshot = freezeContext([{ role: 'reference', text: String(clean({ text: `任务状态：${task.status}；任务版本：${task.revision}；上下文版本：${task.contextVersion}\n${taskContent(task)}` })?.text || ''), source: `task:${taskId}` }, ...snapshot.entries.filter(entry => entry.source !== `task:${taskId}`)], snapshot.sources, snapshot.partial);
         }
-        if (!task) throw httpError(409, '会话关联任务不存在');
         database.saveSessionContext(tenantId, snapshot);
         const sessionId = createHash('sha256').update(randomUUID()).digest('hex');
-        data.sessions.push({ id: sessionId, source: 'conversation', managed: true, taskId: task.id, sourceSessionId: id, contextSourceTitle: origin.session.title, contextSourceDeviceId, contextId: snapshot.id, createRequestId: requestId, createFingerprint: fingerprint,
+        const session: ManagedSession = { id: sessionId, source: 'conversation', managed: true, taskId: task.id, sourceSessionId: id, contextSourceTitle: origin.session.title, contextSourceDeviceId, contextId: snapshot.id, createRequestId: requestId, createFingerprint: fingerprint,
           agent: targetAgent, agentLabel: targetAgent === 'codex' ? 'Codex' : targetAgent === 'claude' ? 'Claude Code' : targetAgent, model: model || undefined, reasoningEffort: reasoningEffort || undefined,
           deviceId, projectId: project.id, directoryRequestId: directoryRequestId || undefined, appServerProjectId: project.appServerProjectId, protocol: project.protocol || 'legacy', cwd, nativeId: null,
-          title: origin.session.title, status: waiting ? 'preparing' : 'ready', pendingMessage: message, pendingRequestId: requestId, partial: snapshot.partial, createdAt: now(), updatedAt: now(), excerpt: '' });
+          title: requestedTask?.title || origin.session.title, status: waiting ? 'preparing' : 'ready', pendingMessage: message, pendingRequestId: requestId, partial: snapshot.partial, createdAt: now(), updatedAt: now(), excerpt: '' };
+        data.sessions.push(session);
         task.sessionIds.push(sessionId); task.revision++; task.updatedAt = now();
         task.events.unshift({ id: randomUUID(), at: now(), message: `带上下文新开 ${targetAgent} 会话` });
-        return { sessionId, taskId: task.id, duplicate: false };
+        const job = continuation && queueMessage(data, task, session, snapshot, requestId, message, compiled);
+        return { sessionId, taskId: task.id, job };
       });
+      if (continuation) {
+        if (result.job) launch(result.job);
+        return { sessionId: result.sessionId, taskId: result.taskId };
+      }
       const created = managed(result.sessionId);
       if (!created) throw httpError(409, '会话创建失败');
       if (message && created.status !== 'preparing') await this.send(result.sessionId, { requestId, message });
@@ -431,10 +504,7 @@ export function createConversations({ database, tenantId, history, delivery, exe
       }
       const snapshot = database.readSessionContext(tenantId, session.contextId);
       if (!snapshot) throw httpError(409, '继承上下文不可用');
-      const first = !session.nativeId;
-      const crossDevice = first && Boolean(session.contextSourceDeviceId && session.contextSourceDeviceId !== session.deviceId);
-      const compiled = first && session.deviceId === 'local' && !crossDevice ? await contextPrompt(snapshot, message, contextRoot, 120000, true, summarize) : { prompt: message, compacted: false, images: [], markdownPath: '', preparedBrief: undefined };
-      const remote = first && (session.contextSourceDeviceId || session.deviceId) !== 'local' ? remoteSource(session, data) : null;
+      const compiled = !session.nativeId ? await compileFirstMessage(snapshot, message, session.deviceId, session.contextSourceDeviceId) : undefined;
       const job = database.mutateTaskCenter(tenantId, current => {
         const duplicate = current.executions.find(candidate => candidate.requestId === requestId);
         if (duplicate) {
@@ -447,20 +517,9 @@ export function createConversations({ database, tenantId, history, delivery, exe
         if (!task) throw httpError(409, '会话关联任务不存在');
         if (busy(current, task.id)) throw httpError(409, '请等待当前执行完成，结果未知时先核对原会话');
         if (s.nativeId !== session.nativeId) throw httpError(409, '会话已更新，请重试');
-        const j: Execution = { id: randomUUID(), requestId, conversationId: id, sourceSessionId: s.sourceSessionId, ...(first ? { contextSourceDeviceId: s.contextSourceDeviceId } : {}), contextId: s.contextId, contextDigest: snapshot.digest,
-          contextCompacted: compiled.compacted, taskId: task.id, contextVersion: task.contextVersion, userMessage: message, prompt: compiled.prompt,
-          ...(compiled.preparedBrief ? { contextBrief: compiled.preparedBrief } : {}),
-          ...(s.deviceId === 'local' && compiled.markdownPath ? { contextMarkdownPath: compiled.markdownPath } : {}),
-          ...(s.deviceId === 'local' && compiled.markdownPath ? { contextCoverage: { records: cleanContextEntries(snapshot.entries).length, images: compiled.images.length, partial: snapshot.partial } } : {}),
-          ...(remote ? { remoteContext: { ...remote, contextDigest: snapshot.digest } } : {}),
-          ...(compiled.images.length ? { promptImages: compiled.images } : {}),
-          agent: s.agent, agentLabel: s.agentLabel, deviceId: s.deviceId, cwd: s.cwd, projectId: s.projectId, directoryRequestId: s.directoryRequestId, appServerProjectId: s.appServerProjectId, protocol: s.protocol, model: s.model || null, reasoningEffort: s.reasoningEffort || null,
-          ...(s.nativeId ? s.protocol === 'acp' ? { resumeSessionId: s.nativeId } : { resumeThreadId: s.nativeId } : {}),
-          title: s.title, status: 'queued', createdAt: now(), updatedAt: now(), output: '', message: '已提交消息', sessionId: null, threadId: null, turnId: null };
-        (current.executions ||= []).push(j); s.pendingMessage = ''; s.pendingRequestId = null; s.status = 'queued'; s.updatedAt = now(); task.status = 'running'; task.revision++;
-        return j;
+        return queueMessage(current, task, s, snapshot, requestId, message, compiled);
       });
-      if (!job.replay && !(job.deviceId === 'local' && crossDevice)) execution.launch(job);
+      if (!job.replay) launch(job);
       return { executionId: job.id, taskId: session.taskId };
     },
     async preparePending() {
@@ -507,7 +566,7 @@ export function createConversations({ database, tenantId, history, delivery, exe
             if (closed) return;
             const task = read().tasks.find(candidate => candidate.id === pending.taskId);
             if (!task) throw httpError(409, '会话关联任务不存在');
-            const updated = freezeContext([{ role: 'reference', text: String(clean({ text: `任务状态：${task.status}；任务版本：${task.revision}；上下文版本：${task.contextVersion}\n${taskContent(task)}` })?.text || ''), source: `task:${task.id}` }, ...origin.entries.filter((e: ContextEntry) => e.source !== `task:${task.id}`)], origin.sources, origin.partial);
+            const updated = taskSnapshot(task, origin);
             const ready = database.mutateTaskCenter(tenantId, data => {
               const session = managed(pending.id, data);
               if (!session) return false;

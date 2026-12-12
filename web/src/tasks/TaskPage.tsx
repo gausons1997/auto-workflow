@@ -1,19 +1,18 @@
+import { useNavigate } from 'react-router';
 import { PageHeading } from '../components/PageHeading.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { apiRequest, hasSessionToken } from '../api/client.js';
 import { renderMarkdown } from '../components/historyView.js';
 import { taskActivity, taskTimeline } from './taskTimeline.js';
 import { useTaskCenterUpdates } from './taskCenterUpdates.js';
 import { taskContent } from '../../../shared/taskContent.js';
-import type { AgentProject, Execution, Handoff, Session, Task, TaskCenterData } from '../../../shared/taskTypes.js';
+import type { Execution, Handoff, Session, Task, TaskCenterData } from '../../../shared/taskTypes.js';
 import { SessionRecords } from './TaskAuxPage.js';
 import overlayStyles from '../styles/Overlay.module.css';
 import styles from './TaskPage.module.css';
 
-type Dialog = { kind: 'edit' | 'execute' | 'handoff' | 'unlink' | 'move' | 'respond' | 'packet' | 'failed' | 'started'; id?: string } | null;
-interface Targets { projects: AgentProject[]; localError?: string }
-interface DirectoryResult { status: 'pending' | 'selecting' | 'completed' | 'cancelled' | 'failed'; requestId: string; cwd?: string; message?: string }
+type Dialog = { kind: 'edit' | 'handoff' | 'unlink' | 'move' | 'respond' | 'packet' | 'failed' | 'started'; id?: string } | null;
 const labels: Record<string, string> = { waiting: '等待输入', error: '执行异常', running: '进行中', ready: '待接续', review: '待验收', completed: '已完成' };
 const filters = [{ id: 'all', label: '全部' }, { id: 'attention', label: '待处理' }, { id: 'active', label: '进行中' }, { id: 'completed', label: '已完成' }] as const;
 type TaskFilter = typeof filters[number]['id'];
@@ -72,7 +71,7 @@ function SessionItem({ session, data, canEdit, open }: { session: Session; data:
   const [expanded, setExpanded] = useState(false);
   const device = data.devices.find(item => item.id === session.deviceId);
   return <details className="tc-session-thread" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}><summary><strong>{session.title || '会话来源暂不可用'}</strong><span className="tc-meta">{device?.name || '未知设备'} / {session.agentLabel || session.agent || '未知 Agent'} · {executionLabels[session.status || ''] || '历史会话'}{device?.online === false ? ' · 设备离线' : ''}{session.partial ? ' · 部分记录' : ''}</span></summary>
-    <div className="tc-thread-content"><p className="tc-meta">{session.cwd || '未记录工作目录'}{session.sourceSessionId ? ` · 接续自 ${data.sessions.find(value => value.id === session.sourceSessionId)?.title || session.sourceSessionId}` : ''}</p>
+    <div className="tc-thread-content"><p className="tc-meta">{session.cwd || '未记录工作目录'}{session.sourceSessionId ? ` · 接续自 ${session.contextSourceTitle || data.sessions.find(value => value.id === session.sourceSessionId)?.title || session.sourceSessionId}` : ''}</p>
       {expanded ? <SessionRecords session={session} /> : session.excerpt ? <pre>{session.excerpt}</pre> : <p className="tc-meta">展开后读取原始会话</p>}
       {canEdit && <div className="tc-actions"><a className="button secondary" href={`#history/${session.historyId || session.id}`}>打开会话 / 切换 Agent</a>{session.source !== 'conversation' && <button className="button secondary" type="button" onClick={() => open({ kind: 'unlink', id: session.id })}>解除关联</button>}<button className="button secondary" type="button" onClick={() => open({ kind: 'move', id: session.id })}>移动到其他任务</button></div>}
     </div>
@@ -90,14 +89,13 @@ export function TaskPage() {
   const list = useRef<HTMLDivElement>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   useEffect(() => { const update = () => setActive(route()); window.addEventListener('hashchange', update); return () => window.removeEventListener('hashchange', update); }, []);
   useEffect(() => { const open = (event: Event) => { const id = (event as CustomEvent<{ taskId?: string }>).detail?.taskId; if (id) { rememberTask(id); setSearch(''); setFilter('all'); setMobileDetail(true); setSelected(id); location.hash = 'tasks'; } }; window.addEventListener('bugflow:open-task', open); return () => window.removeEventListener('bugflow:open-task', open); }, []);
   const snapshot = useQuery({ queryKey: ['task-center', 'snapshot'], queryFn: ({ signal }) => apiRequest<TaskCenterData>('/api/task-center', { signal }), enabled: active && hasSessionToken() });
   useTaskCenterUpdates(active, snapshot.data?.syncVersion);
   const identity = useQuery({ queryKey: ['task-center', 'identity'], queryFn: ({ signal }) => apiRequest<{ permissions: string[] }>('/api/bootstrap', { signal }), enabled: active && hasSessionToken() });
-  const targets = useQuery({ queryKey: ['task-center', 'targets'], queryFn: ({ signal }) => apiRequest<Targets>('/api/task-center/codex', { signal }), enabled: active && dialog?.kind === 'execute', retry: false });
   const data = snapshot.data;
   const needle = search.trim().toLowerCase();
   const visible = (data?.tasks || []).filter(item => matchesFilter(item, filter) && (!needle || [item.title, taskContent(item), ...(data?.sessions || []).filter(session => item.sessionIds.includes(session.id)).flatMap(session => [session.title, session.cwd, session.agent])].join(' ').toLowerCase().includes(needle))).sort((a, b) => Number(b.status === 'waiting') - Number(a.status === 'waiting') || taskActivity(b, data!) - taskActivity(a, data!));
@@ -107,7 +105,7 @@ export function TaskPage() {
     if (mobileDetail && window.matchMedia?.('(max-width: 800px)').matches) detailHeading.current?.focus();
   }, [task?.id, mobileDetail]);
   const canEdit = identity.data?.permissions.includes('work.execute') === true;
-  const mutate = useMutation({ retry: false, mutationFn: ({ path, body }: { path: string; body: Record<string, unknown> }) => apiRequest<{ taskId?: string }>(path, { method: 'POST', body: JSON.stringify(body) }), onSuccess: (result, variables) => { if (result.taskId) setSelected(result.taskId); if (variables.path === '/api/task-center/execute') setNotice('已提交 Agent，执行状态将自动更新'); setDialog(null); setError(''); void queryClient.invalidateQueries({ queryKey: ['task-center', 'snapshot'] }); }, onError: failure => { setError(errorMessage(failure)); void queryClient.invalidateQueries({ queryKey: ['task-center', 'snapshot'] }); } });
+  const mutate = useMutation({ retry: false, mutationFn: ({ path, body }: { path: string; body: Record<string, unknown> }) => apiRequest<{ taskId?: string }>(path, { method: 'POST', body: JSON.stringify(body) }), onSuccess: result => { if (result.taskId) setSelected(result.taskId); setDialog(null); setError(''); void queryClient.invalidateQueries({ queryKey: ['task-center', 'snapshot'] }); }, onError: failure => { setError(errorMessage(failure)); void queryClient.invalidateQueries({ queryKey: ['task-center', 'snapshot'] }); } });
   const send = (body: Record<string, unknown>, path = '/api/task-center') => { if (!mutate.isPending) mutate.mutate({ path, body }); };
   const open = (value: Dialog) => { setError(''); setDialog(value); };
   const act = (action: string, executionId: string) => send({ executionId, action }, '/api/task-center/execution-action');
@@ -118,7 +116,7 @@ export function TaskPage() {
   const timeline = task ? taskTimeline(task, data) : [];
   const jobs = task ? data.executions.filter(job => job.taskId === task.id) : [];
   const waiting = jobs.find(job => job.status === 'waiting' && job.request);
-  const activeJob = jobs.some(job => ['queued', 'launching', 'running', 'waiting', 'unknown'].includes(job.status));
+  const activeJob = jobs.some(job => job.releaseStatus === 'releasing' || ['queued', 'launching', 'running', 'waiting', 'unknown'].includes(job.status));
   return <div className={styles.workspace}>
     <PageHeading title="任务中心" description="让每一件事，持续向前"><div className="tc-actions"><button className={styles.iconButton} type="button" aria-label="刷新任务" title="刷新任务" disabled={snapshot.isFetching} onClick={() => void snapshot.refetch()}><Icon name="refresh" /></button>{canEdit && <a className={`button primary ${styles.newTask}`} aria-label="创建任务" href="#new-task"><Icon name="plus" />新建任务</a>}</div></PageHeading>
     <nav className={styles.navigation} aria-label="任务中心视图"><a href="#tasks" aria-current="page">全部任务<span>{data.tasks.length}</span></a><a href="#inbox">未归属会话<span>{unassigned.length}</span></a><a href="#devices">设备与 Agent<span>{data.devices.length}</span></a></nav>
@@ -140,13 +138,12 @@ export function TaskPage() {
             {timeline.length === 0 && <div className={styles.timelineEmpty}><p>准备好后，开始第一轮工作</p><span>Agent 的会话、执行结果和交接记录会显示在这里。</span></div>}
             <div className={`tc-timeline ${styles.timeline}`}>{timeline.map(item => <article className="tc-timeline-item" key={`${task.id}:${item.kind}:${item.id}`}><time className="tc-meta">{time(item.at)}</time>{item.kind === 'session' ? <><SessionItem session={item.value as Session} data={data} canEdit={canEdit} open={open} />{item.jobs.filter(job => job.status !== 'completed').map(job => <ExecutionCard key={job.id} job={job as Execution} canEdit={canEdit} open={open} act={act} busy={mutate.isPending} />)}</> : item.kind === 'execution' ? <ExecutionCard job={item.value as Execution} canEdit={canEdit} open={open} act={act} busy={mutate.isPending} /> : <HandoffCard handoff={item.value as Handoff} data={data} canEdit={canEdit} open={open} send={send} busy={mutate.isPending} />}</article>)}</div>
           </div></div>
-          <footer className={styles.footer}><div className={styles.footerHint}><i className={styles.dot} data-status={task.status} aria-hidden="true" /><span>{waiting ? 'Agent 正在等待你的回复' : activeJob ? '执行状态自动更新' : task.status === 'completed' ? '任务已完成' : '准备好继续推进了吗？'}</span></div><div className="tc-actions">{canEdit ? <>{!activeJob && <button className="button secondary" type="button" disabled={mutate.isPending} onClick={() => send({ action: 'update', taskId: task.id, revision: task.revision, content: taskContent(task), status: task.status === 'completed' ? 'ready' : 'completed' })}>{task.status === 'completed' ? '重新打开任务' : '标记任务完成'}</button>}{waiting ? <button className="button primary" type="button" onClick={() => open({ kind: 'respond', id: waiting.id })}>处理待办<Icon name="arrow" /></button> : !activeJob && task.status !== 'completed' && <button className="button primary" type="button" onClick={() => open({ kind: 'execute' })}>继续任务<Icon name="arrow" /></button>}</> : <span className="tc-meta">只读</span>}</div></footer>
+          <footer className={styles.footer}><div className={styles.footerHint}><i className={styles.dot} data-status={task.status} aria-hidden="true" /><span>{waiting ? 'Agent 正在等待你的回复' : activeJob ? '执行状态自动更新' : task.status === 'completed' ? '任务已完成' : '准备好继续推进了吗？'}</span></div><div className="tc-actions">{canEdit ? <>{!activeJob && <button className="button secondary" type="button" disabled={mutate.isPending} onClick={() => send({ action: 'update', taskId: task.id, revision: task.revision, content: taskContent(task), status: task.status === 'completed' ? 'ready' : 'completed' })}>{task.status === 'completed' ? '重新打开任务' : '标记任务完成'}</button>}{waiting ? <button className="button primary" type="button" onClick={() => open({ kind: 'respond', id: waiting.id })}>处理待办<Icon name="arrow" /></button> : !activeJob && task.status !== 'completed' && <button className="button primary" type="button" disabled={mutate.isPending} onClick={() => { rememberTask(task.id); navigate(`/history/task/${encodeURIComponent(task.id)}`); }}>继续任务<Icon name="arrow" /></button>}</> : <span className="tc-meta">只读</span>}</div></footer>
         </>}
       </section>
     </div>
     {error && !dialog && <p role="alert" className={styles.notice}>{error}</p>}
-    {notice && <p role="status" className={styles.notice}>{notice}</p>}
-    {dialog && task && <TaskDialog dialog={dialog} task={task} data={data} targets={targets.data} targetsError={targets.error} onClose={() => open(null)} send={send} busy={mutate.isPending} error={error} setError={setError} />}
+    {dialog && task && <TaskDialog dialog={dialog} task={task} data={data} onClose={() => open(null)} send={send} busy={mutate.isPending} error={error} setError={setError} />}
   </div>;
 }
 
@@ -157,25 +154,17 @@ function HandoffCard({ handoff, data, canEdit, open, send, busy }: { handoff: Ha
   </article>;
 }
 
-function TaskDialog({ dialog, task, data, targets, targetsError, onClose, send, busy, error, setError }: { dialog: NonNullable<Dialog>; task: Task; data: TaskCenterData; targets?: Targets; targetsError: Error | null; onClose(): void; send(body: Record<string, unknown>, path?: string): void; busy: boolean; error: string; setError(value: string): void }) {
+function TaskDialog({ dialog, task, data, onClose, send, busy, error, setError }: { dialog: NonNullable<Dialog>; task: Task; data: TaskCenterData; onClose(): void; send(body: Record<string, unknown>, path?: string): void; busy: boolean; error: string; setError(value: string): void }) {
   const [mode, setMode] = useState('continue');
   const [targetIndex, setTargetIndex] = useState(0);
-  const [projectIndex, setProjectIndex] = useState(0);
-  const [cwd, setCwd] = useState('');
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState('');
-  const [picking, setPicking] = useState(false);
   const [copyState, setCopyState] = useState('');
   const handoff = data.handoffs.find(item => item.id === dialog.id);
   const execution = data.executions.find(item => item.id === dialog.id);
   const source = data.sessions.find(item => item.id === dialog.id);
   const destinations = data.devices.flatMap(device => device.agents.map(agent => ({ device, agent })));
   const destination = destinations[targetIndex];
-  const project = targets?.projects[projectIndex];
-  const selectedModel = project?.models?.find(item => item.id === (model || project.defaultModel));
-  const efforts = selectedModel?.reasoningEfforts || project?.reasoningEfforts || [];
   const submit = (event: FormData) => {
-    if (busy || picking) return;
+    if (busy) return;
     const value = (key: string) => String(event.get(key) || '');
     switch (dialog.kind) {
       case 'edit': send({ action: 'update', taskId: task.id, revision: task.revision, content: value('content'), status: task.status }); return;
@@ -187,11 +176,6 @@ function TaskDialog({ dialog, task, data, targets, targetsError, onClose, send, 
         if (!destination) { setError('尚未发现可用 Agent，请先连接设备'); return; }
         send({ action: 'handoff', taskId: task.id, revision: task.revision, deviceId: destination.device.id, agent: destination.agent, mode, targetSessionId: value('targetSessionId'), instruction: value('instruction'), includeSources: event.has('includeSources'), includeFiles: true }); return;
       }
-      case 'execute': {
-        if (!project) { setError('请选择执行目标'); return; }
-        send({ taskId: task.id, revision: task.revision, projectId: project.id, cwd: cwd.trim(), model, reasoningEffort: effort, deviceId: project.deviceId, sourceSessionId: value('sourceSessionId'), instruction: value('instruction') }, '/api/task-center/execute');
-        return;
-      }
       case 'respond': {
         if (!execution?.request) { setError('交互请求不存在'); return; }
         const questions = execution.request.method === 'item/tool/requestUserInput' ? execution.request.params?.questions : undefined;
@@ -201,26 +185,6 @@ function TaskDialog({ dialog, task, data, targets, targetsError, onClose, send, 
       case 'started': send({ action: 'ack', handoffId: dialog.id, status: 'started', sessionId: value('sessionId') }); return;
     }
   };
-  async function chooseDirectory() {
-    if (!project || picking) return;
-    setPicking(true); setError('');
-    try {
-      const response = await apiRequest<DirectoryResult>('/api/task-center/directory-picker', { method: 'POST', body: JSON.stringify({ deviceId: project.deviceId, projectId: project.id }) });
-      if (response.status === 'completed') setCwd(response.cwd || '');
-      else {
-        let completed = false;
-        for (let attempt = 0; attempt < 300; attempt++) {
-          await new Promise(resolve => setTimeout(resolve, 1000));
-          const status = await apiRequest<DirectoryResult>(`/api/task-center/directory-picker?requestId=${encodeURIComponent(response.requestId)}`);
-          if (status.status === 'completed') { setCwd(status.cwd || ''); completed = true; break; }
-          if (status.status === 'cancelled') throw new Error('已在目标机器取消选择目录');
-          if (status.status === 'failed') throw new Error(status.message || '目标机器无法选择目录');
-        }
-        if (!completed) throw new Error('等待目标机器选择目录超时');
-      }
-    } catch (failure) { setError(errorMessage(failure)); }
-    finally { setPicking(false); }
-  }
   if (dialog.kind === 'edit') return <Overlay title="编辑任务" onClose={onClose} onSubmit={submit} busy={busy} error={error} submitLabel="保存任务"><label>任务内容 · Markdown<textarea className="tc-markdown-editor" name="content" rows={16} required maxLength={64000} defaultValue={taskContent(task)} /></label></Overlay>;
   if (dialog.kind === 'unlink' || dialog.kind === 'move') return <Overlay title={dialog.kind === 'unlink' ? '解除会话关联' : '移动会话'} onClose={onClose} onSubmit={submit} busy={busy} error={error}><p>{dialog.kind === 'unlink' ? '保留原始会话，解除后可在未归属会话中找到。' : `将「${source?.title || dialog.id}」移动到其他任务。`}</p>{dialog.kind === 'move' && <label>目标任务<select name="targetTaskId" required defaultValue=""><option value="">请选择任务</option>{data.tasks.filter(item => item.id !== task.id).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}</Overlay>;
   if (dialog.kind === 'handoff') {
@@ -231,9 +195,6 @@ function TaskDialog({ dialog, task, data, targets, targetsError, onClose, send, 
       <h3>携带的信息</h3><p>完整任务 Markdown · 版本 v{task.contextVersion}</p><label className="tc-check"><input type="checkbox" name="includeSources" defaultChecked /> 相关会话来源及已同步片段</label><details><summary>预览任务上下文</summary><SafeMarkdown content={taskContent(task)} /></details><label>给下一位 Agent 的指令<textarea name="instruction" rows={4} required maxLength={12000} defaultValue="继续完成任务。" /></label><p className="tc-callout">{destination?.device.online ? destination.device.transport === 'manual' ? '目标需手动复制交接包。' : '连接器将在下次同步时接收。' : '设备离线，请求将等待重新连接。'} 工作目录、文件版本和权限需在目标端核对；文件内容不会自动复制。</p>
     </Overlay>;
   }
-  if (dialog.kind === 'execute') return <Overlay title="继续任务" onClose={onClose} onSubmit={submit} busy={busy || picking || !project} error={error} submitLabel="立即执行"><p>在所选设备新建会话，携带任务上下文和来源信息。</p><label>接续来源<select name="sourceSessionId" defaultValue={task.sessionIds.at(-1) || ''}><option value="">仅任务上下文</option>{task.sessionIds.map(id => { const session = data.sessions.find(item => item.id === id); return session && <option key={id} value={id}>{session.title} · {data.devices.find(item => item.id === session.deviceId)?.name || '未知设备'} / {session.agentLabel || session.agent}</option>; })}</select></label><label>补充指令<textarea name="instruction" rows={3} maxLength={12000} placeholder="本轮希望完成什么？" /></label>
-    {targetsError ? <p role="alert">{errorMessage(targetsError)}</p> : !targets ? <p role="status">正在读取执行目标…</p> : !project ? <p role="alert">{targets.localError || '未发现可用的 Agent 执行目标'}</p> : <><label>执行目标<select value={projectIndex} onChange={event => { setProjectIndex(Number(event.target.value)); setCwd(''); setModel(''); setEffort(''); }}>{targets.projects.map((item, index) => <option key={`${item.deviceId}:${item.id}`} value={index}>{item.deviceName} / {item.name} · {String(item.protocol || 'legacy').toUpperCase()} · {item.online ? '在线' : '离线，等待连接'}</option>)}</select></label><label>IDE 工作目录<div className="tc-picker-row"><input value={cwd} onChange={event => setCwd(event.target.value)} maxLength={2000} placeholder="未选择，使用目标默认目录" /><button type="button" className="button secondary" disabled={picking} onClick={() => void chooseDirectory()}>选择目录</button><button type="button" className="button ghost" onClick={() => setCwd('')}>使用默认</button></div></label>{!!project.commonDirectories?.length && <div className="tc-actions">{project.commonDirectories.map(path => <button className="button secondary" type="button" key={path} onClick={() => setCwd(path)}>{path}</button>)}</div>}<div className="tc-two"><label>模型<select value={model} onChange={event => { setModel(event.target.value); setEffort(''); }}><option value="">使用 Agent 默认模型{project.defaultModel ? `（${project.defaultModel}）` : ''}</option>{project.models?.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}</select></label><label>思考强度<select value={effort} onChange={event => setEffort(event.target.value)}><option value="">使用模型默认</option>{efforts.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}</select></label></div><p className="tc-meta">{selectedModel?.description || '不选择时沿用目标 Agent 的默认配置。'}</p></>}
-    <h3>{task.title}</h3><p>{taskContent(task)}</p><p className="tc-meta">目录选择器会在目标机器打开；模型和思考强度以目标 Agent 实际支持范围为准。</p></Overlay>;
   if (dialog.kind === 'respond') {
     const request = execution?.request, params = request?.params || {};
     const questions = request?.method === 'item/tool/requestUserInput' ? params.questions : undefined;

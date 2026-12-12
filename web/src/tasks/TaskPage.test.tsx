@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TaskPage } from './TaskPage.js';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { TaskPage, rememberTask } from './TaskPage.js';
 
 const task = { id: 'task-1', title: '<script>任务</script>', status: 'ready', revision: 7, contextVersion: 3, content: '修复登录', sessionIds: [], events: [], createdAt: '2026-09-27T00:00:00.000Z', updatedAt: '2026-09-27T00:00:00.000Z' };
 const snapshot = { tasks: [task], sessions: [], devices: [], handoffs: [], executions: [] };
@@ -15,12 +16,15 @@ function setup(permissions = ['work.execute'], data: unknown = snapshot, postSta
     : path === '/api/bootstrap' ? { permissions } : data), { status: init?.method === 'POST' ? postStatus : 200 })));
   vi.stubGlobal('fetch', fetchMock);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><TaskPage /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/tasks']}><Routes>
+    <Route path="/tasks" element={<TaskPage />} />
+    <Route path="/history/task/task-1" element={<h1>任务会话</h1>} />
+  </Routes></MemoryRouter></QueryClientProvider>);
   return fetchMock;
 }
 
 describe('TaskPage', () => {
-  afterEach(() => { cleanup(); sessionStorage.clear(); location.hash = ''; vi.unstubAllGlobals(); });
+  afterEach(() => { cleanup(); rememberTask(''); sessionStorage.clear(); location.hash = ''; vi.unstubAllGlobals(); });
 
   it('renders untrusted title literally and removes mutation controls for a viewer', async () => {
     setup(['read']);
@@ -28,6 +32,14 @@ describe('TaskPage', () => {
     expect(document.querySelector('script')).toBeNull();
     expect(screen.queryByRole('button', { name: '编辑任务' })).toBeNull();
     expect(screen.queryByRole('button', { name: '继续任务' })).toBeNull();
+  });
+
+  it('opens the chat directly without an execution form or a write', async () => {
+    const fetchMock = setup();
+    await userEvent.setup().click(await screen.findByRole('button', { name: '继续任务' }));
+    expect(await screen.findByRole('heading', { name: '任务会话' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 
   it('updates with the current revision and never retries a conflict', async () => {
@@ -70,7 +82,7 @@ describe('TaskPage', () => {
 });
 
 describe('TaskPage browsing', () => {
-  afterEach(() => { cleanup(); sessionStorage.clear(); location.hash = ''; vi.unstubAllGlobals(); });
+  afterEach(() => { cleanup(); rememberTask(''); sessionStorage.clear(); location.hash = ''; vi.unstubAllGlobals(); });
 
   it('combines status and session searches and keeps the detail inside the visible results', async () => {
     const user = userEvent.setup();

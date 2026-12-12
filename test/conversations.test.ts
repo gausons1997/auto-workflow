@@ -199,6 +199,82 @@ test('create and send are idempotent, reject reused keys, and reuse the native s
   assert.equal(f.launched[1].prompt, '再检查边界条件');
 });
 
+test('task continuation binds the task and source to one message with inspectable history', async t => {
+  const f = await fixture(t), center = createTaskCenter(f.options), actor = { id: 'owner' };
+  await center.command({ action: 'create', content: '修复登录\n\n## 约束\n保留旧版入口', sessionId: f.source }, actor);
+  const task = (await center.snapshot()).tasks[0]!;
+  const input = { taskId: task.id, revision: task.revision, sourceSessionId: f.source, targetAgent: 'codex', message: '补充登录测试', requestId: randomUUID() };
+  const foreign = createConversations({ ...f.options, tenantId: 'other' });
+  await assert.rejects(foreign.continueTask(input, actor), { statusCode: 404 });
+  const created = await f.service.continueTask(input, actor);
+  assert.equal(created.taskId, task.id);
+  assert.deepEqual(await f.service.continueTask(input, actor), created);
+  await assert.rejects(f.service.continueTask({ ...input, sourceSessionId: '' }, actor), { statusCode: 409 });
+  const updated = (await center.snapshot()).tasks[0]!;
+  assert.deepEqual(updated.sessionIds, [f.source, created.sessionId]);
+  await assert.rejects(f.service.continueTask({ ...input, revision: updated.revision, requestId: randomUUID() }, actor), { statusCode: 409 });
+  const preview = f.service.contextPreview(created.sessionId);
+  assert.ok(preview.messages.some(entry => entry.source === `task:${task.id}` && entry.text?.includes('保留旧版入口')));
+  assert.ok(preview.messages.some(entry => entry.role === 'user' && entry.text === '保持原接口兼容'));
+  assert.equal(f.launched.length, 1);
+  assert.equal(f.launched[0].userMessage, input.message);
+  const evidence = await linkedContext(f.launched[0].contextMarkdownPath!);
+  assert.match(evidence, /保留旧版入口/);
+  assert.match(evidence, /先定位问题，再补充测试/);
+});
+
+test('task-only continuation rejects unrelated history and recovers after target discovery fails', async t => {
+  const f = await fixture(t), center = createTaskCenter(f.options), actor = { id: 'owner' };
+  await center.command({ action: 'create', content: '核对导出列' }, actor);
+  const task = (await center.snapshot()).tasks[0]!;
+  const input = { taskId: task.id, revision: task.revision, sourceSessionId: '', targetAgent: 'codex', message: '检查字段', requestId: randomUUID() };
+  await assert.rejects(f.service.continueTask({ ...input, sourceSessionId: f.source }, actor), { statusCode: 400 });
+  await assert.rejects(f.service.continueTask({ ...input, message: '  ' }, actor), { statusCode: 400 });
+  const unavailable = createConversations({ ...f.options, execution: { ...f.execution, targets: async () => ({ projects: [] }) } });
+  await assert.rejects(unavailable.continueTask(input, actor), { statusCode: 422 });
+  assert.deepEqual((await center.snapshot()).tasks[0].sessionIds, []);
+  const created = await f.service.continueTask(input, actor);
+  assert.equal(created.taskId, task.id);
+  assert.deepEqual((await center.snapshot()).tasks[0].sessionIds, [created.sessionId]);
+  const preview = f.service.contextPreview(created.sessionId);
+  assert.equal(preview.total, 1);
+  assert.equal(preview.messages[0].role, 'reference');
+  assert.match(preview.messages[0].text || '', /核对导出列/);
+  assert.equal(f.launched.length, 1);
+});
+
+test('a local task whose native transcript is missing labels saved execution excerpts as partial', async t => {
+  const f = await fixture(t), center = createTaskCenter(f.options), actor = { id: 'owner' };
+  const { taskId, revision } = await center.command({ action: 'create', content: '检查报表' }, actor);
+  await f.execution.execute({ taskId, revision, projectId: 'codex' });
+  f.finish('还有两列待核对');
+  const task = (await center.snapshot()).tasks[0]!;
+  const sourceSessionId = task.sessionIds[0];
+  assert.ok(sourceSessionId);
+  const created = await f.service.continueTask({ taskId, revision: task.revision, sourceSessionId, targetAgent: 'codex', message: '继续核对', requestId: randomUUID() }, actor);
+  assert.equal(f.service.detail(created.sessionId).inherited.partial, true);
+  const excerpt = f.service.contextPreview(created.sessionId).messages.find(entry => entry.source === sourceSessionId);
+  assert.match(excerpt?.text || '', /还有两列待核对/);
+});
+
+test('a task changed during source capture cannot start a stale or completed continuation', async t => {
+  const f = await fixture(t), center = createTaskCenter(f.options), actor = { id: 'owner' };
+  await center.command({ action: 'create', content: '原任务', sessionId: f.source }, actor);
+  const task = (await center.snapshot()).tasks[0]!;
+  const input = { taskId: task.id, revision: task.revision, sourceSessionId: f.source, targetAgent: 'codex', message: '继续', requestId: randomUUID() };
+  const racing = createConversations({ ...f.options, execution: { ...f.execution, targets: async () => {
+    await center.command({ action: 'update', taskId: task.id, revision: task.revision, content: '已更新任务', status: 'ready' }, actor);
+    return f.execution.targets();
+  } } });
+  await assert.rejects(racing.continueTask(input, actor), { statusCode: 409 });
+  const updated = (await center.snapshot()).tasks[0]!;
+  await center.command({ action: 'update', taskId: task.id, revision: updated.revision, content: updated.content, status: 'completed' }, actor);
+  const completed = (await center.snapshot()).tasks[0]!;
+  await assert.rejects(f.service.continueTask({ ...input, revision: completed.revision }, actor), { statusCode: 409 });
+  assert.deepEqual(f.service.list(), []);
+  assert.equal(f.launched.length, 0);
+});
+
 test('new conversation honors the selected project, directory, model and reasoning effort', async t => {
   const f = await fixture(t);
   const created = await f.service.create(f.source, {

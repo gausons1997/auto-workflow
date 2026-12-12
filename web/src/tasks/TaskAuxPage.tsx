@@ -2,34 +2,25 @@ import { PageHeading } from '../components/PageHeading.js';
 import styles from './TaskAuxPage.module.css';
 import taskStyles from './TaskPage.module.css';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { apiRequest, hasSessionToken } from '../api/client.js';
 import { DeviceConnectionGuide } from './DeviceConnectionGuide.js';
-import { renderMessages } from '../components/historyView.js';
+import type { InheritedContextInfo } from '../../../shared/contextPreviewTypes.js';
+import { InheritedContext } from '../history/InheritedContext.js';
+import { HistoryTranscript } from '../history/HistoryTranscript.js';
 import { useTaskCenterUpdates } from './taskCenterUpdates.js';
 import type { HistoryMessage, Session, Task, TaskCenterData } from '../../../shared/taskTypes.js';
 
 type Route = 'inbox' | 'devices' | null;
-interface SessionPage { messages: HistoryMessage[]; total: number; session?: { partial?: boolean } }
+interface SessionPage { messages: HistoryMessage[]; total: number; session?: Session; inherited?: InheritedContextInfo }
 const snapshotKey = ['task-center', 'snapshot'] as const;
 const route = (): Route => location.pathname === '/inbox' || location.hash === '#inbox' ? 'inbox' : location.pathname === '/devices' || location.hash === '#devices' ? 'devices' : null;
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const time = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '未知';
 
-function Transcript({ messages }: { messages: HistoryMessage[] }) {
-  const host = useRef<HTMLDivElement>(null);
-  const previous = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    if (!host.current) return;
-    const html = renderMessages(messages);
-    if (previous.current !== html) { host.current.innerHTML = html; previous.current = html; }
-  }, [messages]);
-  return <div className="history-messages" ref={host} />;
-}
-
 export function SessionRecords({ session }: { session: Session }) {
   const local = session.deviceId === 'local' && (!['codexExecution', 'agentExecution'].includes(session.source || '') || Boolean(session.historyId));
-  const readable = local || session.recordMode === 'synced';
+  const readable = local || session.source === 'conversation' || session.recordMode === 'synced';
   const records = useInfiniteQuery({
     queryKey: ['task-center', 'session', session.id],
     initialPageParam: 0,
@@ -43,12 +34,14 @@ export function SessionRecords({ session }: { session: Session }) {
     retry: false
   });
   if (session.missing) return <p>原始记录暂不可用，任务关联仍保留。</p>;
-  if (!readable) return <><Transcript messages={[{ role: 'assistant', text: session.excerpt || '尚未同步文本，请在目标设备查看。' }]} /><p className="tc-meta">连接器同步的片段 · 非完整历史</p></>;
+  if (!readable) return <><HistoryTranscript session={session} messages={[{ role: 'assistant', text: session.excerpt || '尚未同步文本，请在目标设备查看。' }]} /><p className="tc-meta">{session.deviceId === 'local' ? '未找到原始会话，仅显示已保存的执行片段。' : '连接器同步的片段 · 非完整历史'}</p></>;
   if (records.isPending) return <p role="status">正在读取原始会话…</p>;
   if (records.isError) return <p role="alert">{errorMessage(records.error)} <button className="button secondary" type="button" onClick={() => void records.refetch()}>重试读取</button></p>;
   const messages = records.data.pages.flatMap(page => page.messages);
   const latest = records.data.pages.at(-1)!;
-  return <><Transcript messages={messages} /><p className="tc-meta">已显示 {messages.length} / {latest.total} 条{local ? '' : '已同步'}记录{latest.session?.partial ? ' · 部分记录' : ''}</p>
+  return <>
+    {latest.inherited && <InheritedContext id={session.id} info={latest.inherited} />}
+    <HistoryTranscript session={latest.session || session} messages={messages} /><p className="tc-meta">已显示 {messages.length} / {latest.total} 条{local || latest.inherited ? '' : '已同步'}记录{latest.session?.partial ? ' · 部分记录' : ''}</p>
     {records.hasNextPage && <button className="button secondary" type="button" disabled={records.isFetchingNextPage} onClick={() => void records.fetchNextPage()}>加载更多记录</button>}
   </>;
 }
