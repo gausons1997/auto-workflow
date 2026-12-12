@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiRequest, hasSessionToken } from '../api/client.js';
 import { IssueContent, formatIssueTime } from './IssueContent.js';
@@ -37,6 +37,8 @@ function safeAttachmentUrl(value: string | undefined) {
 export function WorkbenchPage() {
   const client = useQueryClient();
   const [active, setActive] = useState(isWorkbenchRoute);
+  const detailPanel = useRef<HTMLDivElement>(null);
+  const bugList = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [preview, setPreview] = useState<Attachment | null>(null);
   const [message, setMessage] = useState('');
@@ -119,15 +121,25 @@ export function WorkbenchPage() {
           <div className="metric" key={key}><span>{label}</span><strong>{query.data?.metrics[key] || 0}</strong></div>)}
       </section>
       <section className="workbench" id="workbench">
-        <div className="bug-list-panel">
+        <div className="bug-list-panel" ref={bugList}>
           <div className="panel-title"><h2>个人缺陷</h2><span>{filtered.length} 项</span></div>
-          <label className={styles.search}><span aria-hidden="true">⌕</span><input type="search" aria-label="搜索缺陷" placeholder="搜索标题、编号或经办人" value={search} onChange={event => setSearch(event.target.value)} /></label>
+          <label className={styles.search}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg><input type="search" aria-label="搜索缺陷" placeholder="搜索标题、编号或经办人" value={search} onChange={event => setSearch(event.target.value)} /></label>
           <details className={styles.sync}><summary>同步信息{/failed|error|失败|异常|超时/i.test(query.data?.scheduler.lastRunMessage || '') && <span className={styles.syncError}> · 同步异常</span>}</summary><p>{query.data?.scheduler.lastRunMessage || '尚未同步'}</p></details>
-          <div className="bug-list">{filtered.length ? filtered.map(bug => <button className={`bug-item ${bug.id === selected?.id ? 'active' : ''}`} key={bug.id} aria-pressed={bug.id === selected?.id} type="button" onClick={() => { setSelectedId(bug.id); setMessage(''); setPreview(null); }}>
+          <div className="bug-list">{filtered.length ? filtered.map(bug => <button className={`bug-item ${bug.id === selected?.id ? 'active' : ''}`} key={bug.id} aria-pressed={bug.id === selected?.id} type="button" onClick={() => {
+            setSelectedId(bug.id); setMessage(''); setPreview(null);
+            if (window.matchMedia?.('(max-width: 680px)').matches) requestAnimationFrame(() => {
+              detailPanel.current?.focus({ preventScroll: true });
+              detailPanel.current?.scrollIntoView({ block: 'start' });
+            });
+          }}>
             <strong>{bug.code || bug.id}</strong><span>{bug.title}</span><small>{bug.status || '未知'} · {bug.priority || bug.severity || '未定级'}</small>
           </button>) : <div className="empty">{search.trim() ? '没有匹配的缺陷，试试其他关键词。' : '暂无缺陷，点击“立即拉取”。'}</div>}</div>
         </div>
-        <div className="bug-detail-panel">
+        <div className="bug-detail-panel" ref={detailPanel} tabIndex={-1}>
+          <button type="button" className={styles.returnToList} onClick={() => {
+            bugList.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+            bugList.current?.scrollIntoView({ block: 'start' });
+          }}>↑ 返回缺陷列表</button>
           <div className="panel-title"><h2>缺陷详情</h2><span>{selected?.code || selected?.id || '未选择'}</span></div>
           <article className="bug-detail">{selected ? <>
             <div className="detail-heading"><div><span className="tag">{selected.status || '未知'}</span><h2>{selected.title}</h2></div>

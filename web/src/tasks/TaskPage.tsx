@@ -1,6 +1,7 @@
+import { useLocation, useNavigate } from 'react-router';
 import { PageHeading } from '../components/PageHeading.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { apiRequest, hasSessionToken } from '../api/client.js';
 import { renderMarkdown } from '../components/historyView.js';
 import { taskActivity, taskTimeline } from './taskTimeline.js';
@@ -30,22 +31,26 @@ const modeLabels: Record<string, string> = { continue: '接着做', branch: '另
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const time = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '未知';
 const route = () => location.pathname === '/tasks' || location.hash === '#tasks';
-let requestedTaskId: string | null = null;
-export function rememberTask(id: string) { requestedTaskId = id; }
-
 function SafeMarkdown({ content, className = '' }: { content: string; className?: string }) {
   const host = useRef<HTMLElement>(null);
   useLayoutEffect(() => { if (host.current) host.current.innerHTML = renderMarkdown(content); }, [content]);
   return <section ref={host} className={`history-markdown ${className}`} />;
 }
 
-function Overlay({ title, children, onClose, onSubmit, busy, error, submitLabel = '确认' }: { title: string; children: ReactNode; onClose(): void; onSubmit?: (form: FormData) => void; busy: boolean; error: string; submitLabel?: string }) {
-  return <div className={overlayStyles.backdrop} onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}><div className={`tc-dialog ${overlayStyles.panel}`} role="dialog" aria-modal="true" aria-label={title} onKeyDown={event => { if (event.key === 'Escape' && !busy) onClose(); }}>
-    <form onSubmit={event => { event.preventDefault(); onSubmit?.(new FormData(event.currentTarget)); }}><header className="tc-actions"><h2>{title}</h2><button className="button secondary" type="button" disabled={busy} onClick={onClose}>关闭</button></header>{children}
+function Overlay({ title, children, onClose, onSubmit, busy, error, submitDisabled = false, submitLabel = '确认' }: { title: string; children: ReactNode; onClose(): void; onSubmit?: (form: FormData) => void; busy: boolean; error: string; submitDisabled?: boolean; submitLabel?: string }) {
+  const panel = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = panel.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return <dialog ref={panel} aria-label={title} className={overlayStyles.backdrop}
+    onCancel={event => { event.preventDefault(); if (!busy) onClose(); }} onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}><div className={`tc-dialog ${overlayStyles.panel}`}>
+    <form onSubmit={event => { event.preventDefault(); if (!submitDisabled && !busy) onSubmit?.(new FormData(event.currentTarget)); }}><header className="tc-actions"><h2>{title}</h2><button className="button secondary" type="button" disabled={busy} onClick={onClose}>关闭</button></header>{children}
       {error && <p role="alert" className="tc-form-error">{error}</p>}
-      {onSubmit && <footer><button className="button primary" type="submit" disabled={busy}>{submitLabel}</button></footer>}
+      {onSubmit && <footer><button className="button primary" type="submit" disabled={busy || submitDisabled}>{submitLabel}</button></footer>}
     </form>
-  </div></div>;
+  </div></dialog>;
 }
 
 function packetText(handoff: Handoff, data: TaskCenterData) {
@@ -81,10 +86,13 @@ function SessionItem({ session, data, canEdit, open }: { session: Session; data:
 
 export function TaskPage() {
   const [active, setActive] = useState(route);
-  const [selected, setSelected] = useState<string | null>(() => requestedTaskId);
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const [selected, setSelected] = useState<string | null>(state?.taskId ?? null);
+  const mobileDetail = Boolean(state?.taskId);
+  const wasDetail = useRef(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<TaskFilter>('all');
-  const [mobileDetail, setMobileDetail] = useState(() => Boolean(requestedTaskId));
   const detailScroll = useRef<HTMLDivElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -93,7 +101,6 @@ export function TaskPage() {
   const [notice, setNotice] = useState('');
   const queryClient = useQueryClient();
   useEffect(() => { const update = () => setActive(route()); window.addEventListener('hashchange', update); return () => window.removeEventListener('hashchange', update); }, []);
-  useEffect(() => { const open = (event: Event) => { const id = (event as CustomEvent<{ taskId?: string }>).detail?.taskId; if (id) { rememberTask(id); setSearch(''); setFilter('all'); setMobileDetail(true); setSelected(id); location.hash = 'tasks'; } }; window.addEventListener('bugflow:open-task', open); return () => window.removeEventListener('bugflow:open-task', open); }, []);
   const snapshot = useQuery({ queryKey: ['task-center', 'snapshot'], queryFn: ({ signal }) => apiRequest<TaskCenterData>('/api/task-center', { signal }), enabled: active && hasSessionToken() });
   useTaskCenterUpdates(active, snapshot.data?.syncVersion);
   const identity = useQuery({ queryKey: ['task-center', 'identity'], queryFn: ({ signal }) => apiRequest<{ permissions: string[] }>('/api/bootstrap', { signal }), enabled: active && hasSessionToken() });
@@ -104,7 +111,11 @@ export function TaskPage() {
   const task = visible.find(item => item.id === selected) || visible[0];
   useLayoutEffect(() => {
     if (detailScroll.current) detailScroll.current.scrollTop = 0;
-    if (mobileDetail && window.matchMedia?.('(max-width: 800px)').matches) detailHeading.current?.focus();
+    if (window.matchMedia?.('(max-width: 860px)').matches) {
+      if (mobileDetail) detailHeading.current?.focus();
+      else if (wasDetail.current) list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+    }
+    wasDetail.current = mobileDetail;
   }, [task?.id, mobileDetail]);
   const canEdit = identity.data?.permissions.includes('work.execute') === true;
   const mutate = useMutation({ retry: false, mutationFn: ({ path, body }: { path: string; body: Record<string, unknown> }) => apiRequest<{ taskId?: string }>(path, { method: 'POST', body: JSON.stringify(body) }), onSuccess: (result, variables) => { if (result.taskId) setSelected(result.taskId); if (variables.path === '/api/task-center/execute') setNotice('已提交 Agent，执行状态将自动更新'); setDialog(null); setError(''); void queryClient.invalidateQueries({ queryKey: ['task-center', 'snapshot'] }); }, onError: failure => { setError(errorMessage(failure)); void queryClient.invalidateQueries({ queryKey: ['task-center', 'snapshot'] }); } });
@@ -112,27 +123,42 @@ export function TaskPage() {
   const open = (value: Dialog) => { setError(''); setDialog(value); };
   const act = (action: string, executionId: string) => send({ executionId, action }, '/api/task-center/execution-action');
   if (!active) return null;
-  if (snapshot.isPending) return <p role="status">正在汇总任务与会话…</p>;
-  if (snapshot.isError || !data) return <p role="alert">{errorMessage(snapshot.error)} <button className="button secondary" type="button" onClick={() => void snapshot.refetch()}>重试</button></p>;
+  if (snapshot.isPending) return <><PageHeading title="任务中心" /><p className={styles.notice} role="status">正在汇总任务与会话…</p></>;
+  if (snapshot.isError || !data) return <><PageHeading title="任务中心" /><p className={styles.notice} role="alert">{errorMessage(snapshot.error)} <button className="button secondary" type="button" onClick={() => void snapshot.refetch()}>重试</button></p></>;
   const unassigned = data.sessions.filter(session => !data.tasks.some(item => item.sessionIds.includes(session.id)));
   const timeline = task ? taskTimeline(task, data) : [];
   const jobs = task ? data.executions.filter(job => job.taskId === task.id) : [];
   const waiting = jobs.find(job => job.status === 'waiting' && job.request);
   const activeJob = jobs.some(job => ['queued', 'launching', 'running', 'waiting', 'unknown'].includes(job.status));
-  return <div className={styles.workspace}>
-    <PageHeading title="任务中心" description="让每一件事，持续向前"><div className="tc-actions"><button className={styles.iconButton} type="button" aria-label="刷新任务" title="刷新任务" disabled={snapshot.isFetching} onClick={() => void snapshot.refetch()}><Icon name="refresh" /></button>{canEdit && <a className={`button primary ${styles.newTask}`} aria-label="创建任务" href="#new-task"><Icon name="plus" />新建任务</a>}</div></PageHeading>
+  const back = () => {
+    if (state?.fromTaskList) void navigate(-1);
+    else void navigate('/tasks', { replace: true });
+  };
+  const selectTask = (id: string) => {
+    setSelected(id);
+    open(null);
+    if (window.matchMedia?.('(max-width: 860px)').matches || mobileDetail) {
+      void navigate('/tasks', { state: { taskId: id, fromTaskList: !mobileDetail || state?.fromTaskList }, replace: mobileDetail });
+    }
+  };
+  return <div className={styles.workspace} data-mobile-detail={mobileDetail}>
+    <PageHeading title="任务中心" mobileBack={mobileDetail && <button className={styles.back} type="button" aria-label="返回任务列表" onClick={back}><Icon name="back" /></button>}><div className="tc-actions"><button className={styles.iconButton} type="button" aria-label="刷新任务" title="刷新任务" disabled={snapshot.isFetching} onClick={() => void snapshot.refetch()}><Icon name="refresh" /></button>{canEdit && <a className={`button primary ${styles.newTask}`} aria-label="创建任务" href="#new-task"><Icon name="plus" /><span>新建任务</span></a>}</div></PageHeading>
     <nav className={styles.navigation} aria-label="任务中心视图"><a href="#tasks" aria-current="page">全部任务<span>{data.tasks.length}</span></a><a href="#inbox">未归属会话<span>{unassigned.length}</span></a><a href="#devices">设备与 Agent<span>{data.devices.length}</span></a></nav>
-    <div className={styles.layout} data-mobile-detail={mobileDetail}>
+    <div className={styles.layout} data-empty={!data.tasks.length}>
       <aside className={styles.list} aria-label="任务列表">
         <div className={styles.listTools}><div className={styles.search}><Icon name="search" /><input aria-label="搜索任务与会话" value={search} onChange={event => { setSearch(event.target.value); open(null); }} placeholder="搜索任务、会话或目录" maxLength={200} />{search && <button type="button" aria-label="清除搜索" onClick={() => setSearch('')}>×</button>}</div>
           <div className={styles.filters} role="group" aria-label="任务状态筛选">{filters.map(item => <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => { setFilter(item.id); open(null); }}>{item.label}</button>)}</div>
         </div>
         <div className={styles.listSummary}><span>{filter === 'all' ? '最近任务' : filters.find(item => item.id === filter)?.label}</span><span aria-live="polite">{visible.length} 个任务</span></div>
-        <div ref={list} className={styles.listScroll}>{visible.length ? visible.map(item => <button key={item.id} className={styles.task} type="button" aria-pressed={task?.id === item.id} onClick={() => { setSelected(item.id); setMobileDetail(true); open(null); }}><div className={styles.taskTitle}><i className={styles.dot} data-status={item.status} aria-hidden="true" /><strong title={item.title}>{item.title}</strong></div><div className={styles.taskMeta}><span>{labels[item.status] || item.status} · {item.sessionIds.length} 段会话</span><time>{time(new Date(taskActivity(item, data)).toISOString())}</time></div></button>) : <div className={styles.listEmpty}><Icon name="search" /><p>{data.tasks.length ? '没有匹配的任务' : '还没有任务'}</p>{data.tasks.length > 0 && <button className={styles.textButton} type="button" onClick={() => { setSearch(''); setFilter('all'); }}>清除筛选</button>}</div>}</div>
+        <div ref={list} className={styles.listScroll}>{visible.length ? visible.map(item => <button key={item.id} className={styles.task} type="button" aria-pressed={task?.id === item.id} onClick={() => selectTask(item.id)}><div className={styles.taskTitle}><i className={styles.dot} data-status={item.status} aria-hidden="true" /><strong title={item.title}>{item.title}</strong></div><div className={styles.taskMeta}><span>{labels[item.status] || item.status} · {item.sessionIds.length} 段会话</span><time>{time(new Date(taskActivity(item, data)).toISOString())}</time></div></button>) : <div className={styles.listEmpty}><Icon name="search" /><p>{data.tasks.length ? '没有匹配的任务' : '还没有任务'}</p>{data.tasks.length > 0 && <button className={styles.textButton} type="button" onClick={() => { setSearch(''); setFilter('all'); }}>清除筛选</button>}</div>}</div>
       </aside>
       <section className={styles.detail} aria-label="任务详情">
-        <button className={styles.back} type="button" onClick={() => { setMobileDetail(false); requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()); }}><Icon name="back" />返回任务列表</button>
-        {!task ? <div className={styles.empty}><span className={styles.emptyMark}><Icon name={data.tasks.length ? 'search' : 'plus'} /></span><h2>{data.tasks.length ? '没有匹配的任务' : '从一件事开始'}</h2><p>{data.tasks.length ? '试试其他关键词，或清除筛选查看全部任务。' : '描述你的目标，让 Agent 帮你推进工作。'}</p>{data.tasks.length ? <button className="button secondary" type="button" onClick={() => { setSearch(''); setFilter('all'); }}>查看全部任务</button> : canEdit && <a className="button primary" href="#new-task">创建第一个任务</a>}</div> : <>
+        {!task ? <div className={styles.empty}><span className={styles.emptyMark}>{data.tasks.length ? <Icon name="search" /> : <svg width="112" height="92" viewBox="0 0 112 92" fill="none" aria-hidden="true">
+            <rect x="14" y="16" width="62" height="70" rx="12" fill="#dce6ff" transform="rotate(-12 14 16)" />
+            <rect x="32" y="8" width="60" height="72" rx="10" fill="white" stroke="#acc4ff" strokeWidth="2" />
+            <path d="M45 26h34M45 38h27M45 50h15" stroke="#90acfc" strokeWidth="4" strokeLinecap="round" />
+            <circle cx="85" cy="66" r="18" fill="#315bea" /><path d="m77 66 6 6 10-12" stroke="white" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>}</span><h2>{data.tasks.length ? '没有匹配的任务' : '从一件事开始'}</h2><p>{data.tasks.length ? '试试其他关键词，或清除筛选查看全部任务。' : '描述你的目标，让 Agent 帮你推进工作。'}</p>{data.tasks.length ? <button className="button secondary" type="button" onClick={() => { setSearch(''); setFilter('all'); }}>查看全部任务</button> : canEdit && <a className="button primary" href="#new-task">创建第一个任务</a>}</div> : <>
           <header className={styles.detailHead}><div className={styles.detailTitle}><div className={styles.status} data-status={task.status}><i className={styles.dot} data-status={task.status} aria-hidden="true" />{labels[task.status] || task.status}</div><h2 ref={detailHeading} tabIndex={-1} title={task.title}>{task.title}</h2><p>{task.sessionIds.length} 段会话<span>·</span>更新于 {time(new Date(taskActivity(task, data)).toISOString())}</p></div>{canEdit && <div className={styles.detailActions}><button className="button secondary" type="button" onClick={() => open({ kind: 'edit' })}>编辑任务</button><button className="button secondary" type="button" onClick={() => open({ kind: 'handoff' })}>转交 / 分支</button></div>}</header>
           <div ref={detailScroll} className={styles.detailScroll}><div className={styles.reading}>
             <details className={styles.context} key={`context:${task.id}`} open={timeline.length === 0}><summary>任务上下文<span>查看目标与约束</span></summary><SafeMarkdown content={taskContent(task)} className="tc-task-content" /></details>
@@ -231,7 +257,7 @@ function TaskDialog({ dialog, task, data, targets, targetsError, onClose, send, 
       <h3>携带的信息</h3><p>完整任务 Markdown · 版本 v{task.contextVersion}</p><label className="tc-check"><input type="checkbox" name="includeSources" defaultChecked /> 相关会话来源及已同步片段</label><details><summary>预览任务上下文</summary><SafeMarkdown content={taskContent(task)} /></details><label>给下一位 Agent 的指令<textarea name="instruction" rows={4} required maxLength={12000} defaultValue="继续完成任务。" /></label><p className="tc-callout">{destination?.device.online ? destination.device.transport === 'manual' ? '目标需手动复制交接包。' : '连接器将在下次同步时接收。' : '设备离线，请求将等待重新连接。'} 工作目录、文件版本和权限需在目标端核对；文件内容不会自动复制。</p>
     </Overlay>;
   }
-  if (dialog.kind === 'execute') return <Overlay title="继续任务" onClose={onClose} onSubmit={submit} busy={busy || picking || !project} error={error} submitLabel="立即执行"><p>在所选设备新建会话，携带任务上下文和来源信息。</p><label>接续来源<select name="sourceSessionId" defaultValue={task.sessionIds.at(-1) || ''}><option value="">仅任务上下文</option>{task.sessionIds.map(id => { const session = data.sessions.find(item => item.id === id); return session && <option key={id} value={id}>{session.title} · {data.devices.find(item => item.id === session.deviceId)?.name || '未知设备'} / {session.agentLabel || session.agent}</option>; })}</select></label><label>补充指令<textarea name="instruction" rows={3} maxLength={12000} placeholder="本轮希望完成什么？" /></label>
+  if (dialog.kind === 'execute') return <Overlay title="继续任务" onClose={onClose} onSubmit={submit} busy={busy || picking} submitDisabled={!project || Boolean(targetsError)} error={error} submitLabel="立即执行"><p>在所选设备新建会话，携带任务上下文和来源信息。</p><label>接续来源<select name="sourceSessionId" defaultValue={task.sessionIds.at(-1) || ''}><option value="">仅任务上下文</option>{task.sessionIds.map(id => { const session = data.sessions.find(item => item.id === id); return session && <option key={id} value={id}>{session.title} · {data.devices.find(item => item.id === session.deviceId)?.name || '未知设备'} / {session.agentLabel || session.agent}</option>; })}</select></label><label>补充指令<textarea name="instruction" rows={3} maxLength={12000} placeholder="本轮希望完成什么？" /></label>
     {targetsError ? <p role="alert">{errorMessage(targetsError)}</p> : !targets ? <p role="status">正在读取执行目标…</p> : !project ? <p role="alert">{targets.localError || '未发现可用的 Agent 执行目标'}</p> : <><label>执行目标<select value={projectIndex} onChange={event => { setProjectIndex(Number(event.target.value)); setCwd(''); setModel(''); setEffort(''); }}>{targets.projects.map((item, index) => <option key={`${item.deviceId}:${item.id}`} value={index}>{item.deviceName} / {item.name} · {String(item.protocol || 'legacy').toUpperCase()} · {item.online ? '在线' : '离线，等待连接'}</option>)}</select></label><label>IDE 工作目录<div className="tc-picker-row"><input value={cwd} onChange={event => setCwd(event.target.value)} maxLength={2000} placeholder="未选择，使用目标默认目录" /><button type="button" className="button secondary" disabled={picking} onClick={() => void chooseDirectory()}>选择目录</button><button type="button" className="button ghost" onClick={() => setCwd('')}>使用默认</button></div></label>{!!project.commonDirectories?.length && <div className="tc-actions">{project.commonDirectories.map(path => <button className="button secondary" type="button" key={path} onClick={() => setCwd(path)}>{path}</button>)}</div>}<div className="tc-two"><label>模型<select value={model} onChange={event => { setModel(event.target.value); setEffort(''); }}><option value="">使用 Agent 默认模型{project.defaultModel ? `（${project.defaultModel}）` : ''}</option>{project.models?.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}</select></label><label>思考强度<select value={effort} onChange={event => setEffort(event.target.value)}><option value="">使用模型默认</option>{efforts.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}</select></label></div><p className="tc-meta">{selectedModel?.description || '不选择时沿用目标 Agent 的默认配置。'}</p></>}
     <h3>{task.title}</h3><p>{taskContent(task)}</p><p className="tc-meta">目录选择器会在目标机器打开；模型和思考强度以目标 Agent 实际支持范围为准。</p></Overlay>;
   if (dialog.kind === 'respond') {

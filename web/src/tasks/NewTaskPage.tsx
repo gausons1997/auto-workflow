@@ -5,7 +5,8 @@ import { apiRequest, hasSessionToken } from '../api/client.js';
 import { runDirectoryName } from './agentRunConfig.js';
 import type { AgentProject, TaskCenterData } from '../../../shared/taskTypes.js';
 import { ModelEffortMenu } from './ModelEffortMenu.js';
-import { DismissibleDetails } from '../components/DismissibleDetails.js';
+import { ConfigMenu, TaskIcon } from './NewTaskPageMenu.js';
+import styles from './NewTaskPage.module.css';
 import { requestGitBranches } from './gitBranches.js';
 import { useTaskCenterUpdates } from './taskCenterUpdates.js';
 import { waitForRemoteRequest } from './remoteRequest.js';
@@ -36,6 +37,33 @@ async function pickDirectory(client: QueryClient, project: AgentProject, signal:
   if (result.status === 'completed') return result.cwd || '';
   if (result.status === 'cancelled') throw new Error('已取消选择目录');
   throw new Error(result.message || '无法选择目录');
+}
+
+const starters = [
+  { icon: 'inspect', label: '排查报错', draft: '请帮我定位并修复以下报错，说明原因和验证方法。\n\n' },
+  { icon: 'code', label: '审查代码', draft: '请审查以下代码改动，重点检查潜在缺陷和回归风险。\n\n' },
+  { icon: 'test', label: '补充测试', draft: '请为以下功能补充测试，覆盖常见用法和边界情况。\n\n' }
+] as const;
+
+function TaskIllustration() {
+  return <svg className={styles.art} viewBox="0 0 144 112" fill="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="folder-cover" x2="0" y2="1">
+        <stop stopColor="#789fff" /><stop offset="1" stopColor="#315bea" />
+      </linearGradient>
+    </defs>
+    <ellipse cx="73" cy="95" rx="48" ry="5" fill="#edf2ff" />
+    <path fill="#254bd2" d="M26 35a7 7 0 0 1 7-7h23l9 9h43a7 7 0 0 1 7 7v43a7 7 0 0 1-7 7H33a7 7 0 0 1-7-7z" />
+    <rect x="39" y="26" width="61" height="56" rx="5" fill="#cfddff" transform="rotate(-9 39 26)" />
+    <g transform="rotate(6 78 42)">
+      <rect x="50" y="20" width="57" height="58" rx="5" fill="#fff" stroke="#cad8ff" strokeWidth="1.5" />
+      <path d="m60 34 3 3 6-7m-9 16 3 3 6-7" stroke="#315bea" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M76 34h21M76 46h14" stroke="#cad8ff" strokeWidth="3" strokeLinecap="round" />
+    </g>
+    <path fill="url(#folder-cover)" d="M26 52h33l8 7h48l-5 28a8 8 0 0 1-8 7H34a8 8 0 0 1-8-8z" />
+    <path fill="#7399ff" d="M126 28c0 6 3 9 9 9-6 0-9 3-9 9 0-6-3-9-9-9 6 0 9-3 9-9Z" />
+    <path d="M16 47v8m-4-4h8m91-43v8m-4-4h8" stroke="#a7bfff" strokeLinecap="round" strokeWidth="2.5" />
+  </svg>;
 }
 
 export function NewTaskPage() {
@@ -158,32 +186,42 @@ export function NewTaskPage() {
   if (!active) return null;
   const blocked = create.isPending || busy;
   return <>
-    <PageHeading title="新建任务"><a className="button secondary" href="#tasks">返回任务中心</a></PageHeading>
+    <PageHeading title="新建任务"><a className={styles.back} href="#tasks" aria-label="返回任务中心"><TaskIcon name="close" /><span>返回任务中心</span></a></PageHeading>
     {!canEdit && !identity.isPending ? <p role="alert">当前账号没有创建任务权限。</p> : null}
-    <section className="tc-create" aria-label="新建任务会话"><div className="tc-create-log" role="log" aria-live="polite">
-      {created.length ? created.map(item => <div key={item.taskId}><p className="tc-create-message">{item.content}</p><div className="tc-create-reply">{item.executed ? '任务已创建并提交 Agent。' : '任务已创建。'}<a className="button secondary" href="#tasks" onClick={() => window.dispatchEvent(new CustomEvent('bugflow:open-task', { detail: { taskId: item.taskId } }))}>查看任务</a></div></div>) : <div className="tc-empty"><h2>想让 Agent 完成什么？</h2><p>描述你的目标，让 Agent 帮你完成。</p></div>}
-    </div><form className="tc-create-shell" aria-busy={blocked} onSubmit={submit}>
-      <div className="tc-create-context" aria-label="任务运行环境">
+    <section className={`tc-create ${styles.workspace}`} aria-label="新建任务会话"><div className={`tc-create-log ${styles.log}`} role="log" aria-live="polite">
+      {created.length ? created.map(item => <div key={item.taskId}><p className="tc-create-message">{item.content}</p><div className="tc-create-reply">{item.executed ? '任务已创建并提交 Agent。' : '任务已创建。'}<a className="button secondary" href="#tasks" onClick={() => window.dispatchEvent(new CustomEvent('bugflow:open-task', { detail: { taskId: item.taskId } }))}>查看任务</a></div></div>) : <div className={styles.intro}>
+        <TaskIllustration />
+        <h2>想让 Agent 完成什么？</h2>
+        {!content && !sourceSessionId && canEdit && <div className={styles.starters}>
+          {starters.map(({ icon, label, draft }) => <button key={icon} type="button" disabled={blocked} onClick={() => { setContent(draft); messageInput.current?.focus(); }}>
+            <TaskIcon name={icon} />{label}
+          </button>)}
+        </div>}
+      </div>}
+    </div><form className={`tc-create-shell ${styles.form}`} aria-busy={blocked} onSubmit={submit}>
+      <div className={`tc-create-context ${styles.context}`} aria-label="任务运行环境">
         {targets.isPending ? <p className="tc-create-hint" role="status">正在读取运行配置…</p> : targets.isError ? <p role="alert">{errorMessage(targets.error)}</p> : project ? <>
-          <DismissibleDetails className="tc-config-menu tc-directory-menu" name="create-config"><summary aria-label={`工作目录：${cwd || project.cwd || '默认目录'}`}>▱ <span>{runDirectoryName(cwd || project.cwd || '')}</span><span className="tc-config-chevron" aria-hidden="true">⌄</span></summary><div className="tc-config-panel">
+          <ConfigMenu className="tc-config-menu tc-directory-menu" label={`工作目录：${cwd || project.cwd || '默认目录'}`} title="工作目录"
+            summary={<><TaskIcon name="folder" /><span>{runDirectoryName(cwd || project.cwd || '')}</span><TaskIcon name="chevron" /></>}>
             <label className="tc-create-setting">工作目录<input aria-label="工作目录" value={cwd} onChange={event => setCwd(event.target.value)} placeholder={project.cwd || '输入工作目录'} maxLength={2000} disabled={blocked} /></label>
             <div className="tc-actions"><button className="button secondary" type="button" disabled={blocked} onClick={() => void chooseDirectory()}>选择目录</button><button className="button ghost" type="button" disabled={blocked} onClick={() => setCwd('')}>使用默认目录</button></div>
-            {!!project.commonDirectories?.length && <><p className="tc-create-hint">常用目录</p><div className="tc-directory-options">{project.commonDirectories.slice(0, 4).map(path => <button key={path} type="button" title={path} aria-label={path} aria-pressed={path === cwd} disabled={blocked} onClick={() => setCwd(path)}>▱ <span>{runDirectoryName(path)}<small>{path}</small></span></button>)}</div></>}
-          </div></DismissibleDetails>
-          <label className="tc-target-control" title="执行位置">▣ <select aria-label="执行位置" value={projectIndex} disabled={blocked} onChange={event => { setProjectIndex(Number(event.target.value)); setCwd(''); setModel(''); setEffort(''); }}>{targets.data?.projects.map((item, index) => <option key={`${item.deviceId}:${item.id}`} value={index}>{item.name} · {item.deviceName}{item.online ? '' : '（离线）'}</option>)}</select></label>
-          {<DismissibleDetails className="tc-config-menu tc-branch-menu" name="create-config" onToggle={event => { if (event.currentTarget.open && !branchBusy) void branchQuery.refetch(); }}><summary aria-label="Git 分支">⑂ <span>{branch?.repository ? branch.current || '分离 HEAD' : branchBusy ? '读取分支…' : branchError ? '分支读取失败' : branch ? '非 Git 目录' : 'Git 分支'}</span><span aria-hidden="true">⌄</span></summary><div className="tc-config-panel">
+            {!!project.commonDirectories?.length && <><p className="tc-create-hint">常用目录</p><div className="tc-directory-options">{project.commonDirectories.slice(0, 4).map(path => <button key={path} type="button" title={path} aria-label={path} aria-pressed={path === cwd} disabled={blocked} onClick={() => setCwd(path)}><TaskIcon name="folder" /><span>{runDirectoryName(path)}<small>{path}</small></span></button>)}</div></>}
+          </ConfigMenu>
+          <label className="tc-target-control" title="执行位置"><TaskIcon name="device" /><select aria-label="执行位置" value={projectIndex} disabled={blocked} onChange={event => { setProjectIndex(Number(event.target.value)); setCwd(''); setModel(''); setEffort(''); }}>{targets.data?.projects.map((item, index) => <option key={`${item.deviceId}:${item.id}`} value={index}>{item.name} · {item.deviceName}{item.online ? '' : '（离线）'}</option>)}</select><TaskIcon name="chevron" /></label>
+          <ConfigMenu className="tc-config-menu tc-branch-menu" label="Git 分支" title="Git 分支" onOpen={() => { if (!branchBusy) void branchQuery.refetch(); }}
+            summary={<><TaskIcon name="branch" /><span>{branch?.repository ? branch.current || '分离 HEAD' : branchBusy ? '读取分支…' : branchError ? '分支读取失败' : branch ? '非 Git 目录' : 'Git 分支'}</span><TaskIcon name="chevron" /></>}>
             {branchBusy ? <p role="status">正在处理分支…</p> : branchError ? <p role="alert">{branchError}</p> : branch?.repository ? <><input aria-label="搜索分支" value={branchSearch} onChange={event => setBranchSearch(event.target.value)} placeholder="搜索分支" /><p className="tc-create-hint">当前：{branch.current || '分离 HEAD'} · 未提交：{branch.changes} 项</p><div className="tc-branch-options">{branch.branches.filter(name => name.toLowerCase().includes(branchSearch.toLowerCase())).map(name => <button key={name} type="button" disabled={blocked} aria-pressed={name === branch.current} onClick={() => void loadBranches('switch', name)}>{name}{name === branch.current ? ' ✓' : ''}</button>)}</div><label className="tc-create-setting">新分支<input aria-label="新分支名称" value={newBranch} onChange={event => setNewBranch(event.target.value)} maxLength={200} /></label><button type="button" className="button secondary" disabled={blocked || !newBranch.trim()} onClick={() => void loadBranches('create', newBranch.trim())}>创建并切换</button></> : <p className="tc-create-hint">当前目录不是 Git 仓库。</p>}
-          </div></DismissibleDetails>}
+          </ConfigMenu>
         </> : <p className="tc-create-hint" role="alert">{targets.data?.localError || '未发现可用 Agent，仍可创建任务。'}</p>}
       </div>
-      <div className="tc-composer conversation-composer">
+      <div className={`tc-composer conversation-composer ${styles.composer}`}>
         {sourceSessionId && <p className="tc-meta">将关联会话：{snapshot.data?.sessions.find(item => item.id === sourceSessionId)?.title || sourceSessionId}</p>}
-        <textarea ref={messageInput} aria-label="任务描述" value={content} onChange={event => setContent(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="描述任务、期望结果，或需要解决的问题…" rows={4} maxLength={64000} required disabled={blocked || !canEdit} />
-        <div className="tc-attachment-list">{files.map((file, index) => <span className="tc-attachment" key={`${file.name}:${index}`} title={file.name}><span>{file.name}</span><small>{Math.max(1, Math.round(file.size / 1024))} KB</small><button type="button" aria-label={`移除 ${file.name}`} disabled={blocked} onClick={() => setFiles(current => current.filter((_, at) => at !== index))}>×</button></span>)}</div>
+        <textarea ref={messageInput} aria-label="任务描述" value={content} onChange={event => setContent(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="描述任务、期望结果或遇到的问题…" rows={2} maxLength={64000} required disabled={blocked || !canEdit} />
+        <div className="tc-attachment-list">{files.map((file, index) => <span className="tc-attachment" key={`${file.name}:${index}`} title={file.name}><span>{file.name}</span><small>{Math.max(1, Math.round(file.size / 1024))} KB</small><button type="button" aria-label={`移除 ${file.name}`} disabled={blocked} onClick={() => setFiles(current => current.filter((_, at) => at !== index))}><TaskIcon name="close" /></button></span>)}</div>
         <input ref={fileInput} type="file" multiple hidden onChange={event => { const next = [...files, ...Array.from(event.target.files || [])]; if (next.length > 10 || next.some(file => file.size > 5 * 1024 * 1024) || next.reduce((total, file) => total + file.size, 0) > 10 * 1024 * 1024) setError('最多 10 个附件，单个不超过 5 MB，总计不超过 10 MB'); else { setFiles(next); setError(''); } event.target.value = ''; }} />
-        <footer><div className="tc-create-tools"><button className="tc-attach-button" type="button" aria-label="附加文件" disabled={blocked || project?.deviceId !== 'local'} onClick={() => fileInput.current?.click()}>＋</button><span className="tc-create-shortcut">⌘ / Ctrl + Enter 发送</span></div><div className="tc-create-send">
+        <footer><div className="tc-create-tools"><button className="tc-attach-button" type="button" aria-label="附加文件" disabled={blocked || project?.deviceId !== 'local'} onClick={() => fileInput.current?.click()}><TaskIcon name="add" size={21} /></button><span className="tc-create-shortcut">⌘ / Ctrl + Enter 发送</span></div><div className="tc-create-send">
           {project && <ModelEffortMenu project={project} model={model} effort={effort} disabled={blocked} onModelChange={setModel} onEffortChange={setEffort} />}
-          <button className="button primary" type="submit" aria-label="创建并发送任务" disabled={blocked || !canEdit || !content.trim()}>{create.isPending ? '…' : '↑'}</button>
+          <button className="button primary" type="submit" aria-label="创建并发送任务" disabled={blocked || !canEdit || !content.trim()}>{create.isPending ? '…' : <TaskIcon name="send" size={22} />}</button>
         </div></footer>{error && <p className="tc-form-error" role="alert">{error}</p>}
       </div>
     </form></section>

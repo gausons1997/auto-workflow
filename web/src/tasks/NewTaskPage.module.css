@@ -1,0 +1,134 @@
+.back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 10px;
+  color: #526079;
+  border-radius: 10px;
+  font-size: 13px;
+  text-decoration: none;
+}
+.back:hover { background: #f3f6fc; color: #315bea; }
+.workspace .log { padding: 0; container-type: size; }
+.intro {
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 20px;
+  padding: 16px 0;
+  text-align: center;
+}
+.art { width: 132px; max-width: 36%; }
+.intro h2 { font-size: clamp(22px, 3vw, 28px); font-weight: 600; line-height: 1.4; letter-spacing: -.6px; color: #1e293b; }
+.starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.starters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px;
+  min-height: 38px;
+  background: white;
+  border: 1px solid #dfe4ee;
+  border-radius: 20px;
+  font-size: 13px;
+  color: #445069;
+  cursor: pointer;
+}
+.starters button svg { color: #315bea; }
+.starters button:hover { background: #f5f8ff; border-color: #c5d3ff; }
+@container (max-height: 255px) {
+  .art { display: none; }
+}
+
+.workspace .context {
+  flex-wrap: nowrap;
+  margin: 0 0 6px;
+  padding: 0;
+  min-height: 38px;
+  gap: 6px;
+  background: transparent;
+}
+.context > p { margin: 0 6px; }
+.context :global(.tc-target-control) {
+  position: relative;
+  border-radius: 10px;
+  color: #48546a;
+}
+.context :global(.tc-target-control):hover { background: #edf1f8; }
+.context :global(.tc-target-control) svg { position: absolute; left: 8px; pointer-events: none; }
+.context :global(.tc-target-control) svg:last-child { left: auto; right: 8px; color: #79859a; }
+.context :global(.tc-target-control) select {
+  padding: 0 30px 0 32px;
+  appearance: none;
+  font-size: 13px;
+  color: inherit;
+  white-space: nowrap;
+}
+.workspace .form .composer {
+  padding: 18px 16px 14px;
+  border: 1px solid #d8dfec;
+  border-radius: 22px;
+  box-shadow: 0 6px 24px #27365d0d, 0 2px 5px #27365d05;
+}
+.workspace .form .composer:focus-within { border-color: #99b5ff; box-shadow: 0 0 0 3px #315bea0a, 0 6px 24px #27365d0d; }
+.workspace .composer textarea {
+  field-sizing: content;
+  min-height: 92px;
+  padding: 0 4px;
+  line-height: 1.6;
+  resize: none;
+  caret-color: #315bea;
+}
+.composer textarea::placeholder { color: #818ca0; }
+.composer > p { overflow-wrap: anywhere; }
+.composer :global(.tc-create-shortcut) { color: #738099; }
+.workspace .composer :global(.tc-attach-button), .workspace .composer button[type=submit] {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+}
+.workspace .composer :global(.tc-attach-button) { color: #43536c; background: #f2f5fa; }
+.workspace .composer button[type=submit] { background: #315bea; }
+.workspace .composer button[type=submit]:hover:enabled { background: #234bd7; }
+.workspace .composer button[type=submit]:disabled { opacity: 1; background: #e7ecf5; color: #75829d; }
+.composer :global(.tc-attachment-list) { max-height: 100px; overflow-y: auto; }
+.composer :global(.tc-attachment) button { display: grid; place-items: center; color: #526079; }
+.workspace :is(button, summary, select):focus-visible, .back:focus-visible { outline: 2px solid #315bea; outline-offset: 2px; }
+
+@media (max-width: 860px) {
+  .back { width: 44px; height: 44px; }
+  .back svg { width: 21px; height: 21px; }
+  .back span { display: none; }
+  :global(.task-center) .workspace:global(.tc-create) { padding: 0 0 max(8px, env(safe-area-inset-bottom)); }
+  .intro { gap: 16px; }
+  .art { width: 110px; }
+  .starters { gap: 7px; }
+  .starters button { min-height: 44px; padding: 0 10px; gap: 5px; }
+  .workspace .form { max-height: 100%; overflow-y: auto; padding: 4px 12px 6px; }
+  .workspace .context { gap: 4px; margin: 0 0 2px; }
+  .form .context > * { max-width: none; }
+  .form .context > :global(.tc-config-menu) { flex: 1; }
+  .form .context > :global(.tc-target-control) { flex: 1.7; }
+  .context :global(.tc-target-control) select { min-height: 44px; font-size: 16px; }
+  .workspace .form .composer { padding: 14px 12px 10px; border-radius: 20px; }
+  .workspace .composer textarea { min-height: 52px; max-height: min(180px, var(--viewport-height, 100dvh) * .26); font-size: 16px; }
+  .composer :global(.tc-create-shortcut) { display: none; }
+  .workspace .composer :global(.tc-attach-button), .workspace .composer button[type=submit] { width: 44px; height: 44px; }
+  .composer :global(.tc-attachment-list) { flex-wrap: nowrap; overflow-x: auto; }
+  .composer :global(.tc-attachment) { flex-shrink: 0; padding-block: 0; }
+  .composer :global(.tc-attachment) button { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 440px) {
+  .context > * > button > svg:last-child, .context :global(.tc-target-control) svg:last-child { display: none; }
+  .context :global(.tc-target-control) select { padding-inline: 28px 4px; }
+}
+@media (max-width: 340px) {
+  .starters button { font-size: 12px; padding: 0 8px; }
+}

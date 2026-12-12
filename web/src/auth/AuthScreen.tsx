@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { apiRequest, saveSessionToken } from '../api/client.js';
+import { BrandMark } from '../components/BrandMark.js';
 import styles from './AuthScreen.module.css';
 
 const AUTH_REQUIRED_EVENT = 'bugflow:auth-required';
@@ -14,6 +15,7 @@ export function AuthScreen({ hasSession, reload = () => location.reload() }: Aut
   const params = new URLSearchParams(location.search);
   const [active, setActive] = useState(!hasSession);
   const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [showPassword, setShowPassword] = useState(false);
   const [notice, setNotice] = useState(params.get('auth_error') || '');
   const googleHandled = useRef(false);
   const providers = useQuery({ queryKey: ['auth', 'providers'], queryFn: () => apiRequest<{ google: boolean }>('/api/auth/providers'), retry: false });
@@ -70,26 +72,35 @@ export function AuthScreen({ hasSession, reload = () => location.reload() }: Aut
 
   return <main className={styles.panel}>
     <header className={styles.header}>
-      <svg className={styles.mark} viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect width="48" height="48" rx="14" fill="currentColor" /><g stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="10" y="11" width="28" height="26" rx="6" /><path d="M17 20h14M17 27h7M30 26l4 4-4 4" /></g></svg>
+      <BrandMark className={styles.mark} />
       <h1>{mode === 'login' ? '登录 AgentFlow' : '注册个人账号'}</h1>
-      <p>{mode === 'login' ? '你的缺陷、任务与 Agent 会话，尽在一处。' : '创建账号，开启你的个人工作台。'}</p>
+      <p>{mode === 'login' ? '在一处管理缺陷、任务和 Agent 会话' : '创建账号，开启你的个人工作台'}</p>
     </header>
     <form id={mode === 'login' ? 'loginForm' : 'registerForm'} onSubmit={submit}>
       <label htmlFor="authUsername">用户名{mode === 'register' ? '（推荐使用邮箱）' : ''}</label>
-      <input id="authUsername" name="username" required minLength={3} maxLength={254} autoComplete="username" autoCapitalize="none" spellCheck={false} />
+      <div className={styles.field}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4.5 21a7.5 6.5 0 0 1 15 0" /></svg>
+        <input placeholder="请输入用户名" id="authUsername" name="username" required minLength={3} maxLength={254} autoComplete="username" autoCapitalize="none" spellCheck={false} />
+      </div>
       {mode === 'register' && <><label htmlFor="authDisplayName">显示名称</label><input id="authDisplayName" name="displayName" required maxLength={80} autoComplete="name" /></>}
       <label htmlFor="authPassword">密码{mode === 'register' ? '（12–128 位）' : ''}</label>
-      <input id="authPassword" name="password" type="password" required minLength={mode === 'register' ? 12 : undefined} maxLength={128} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
+      <div className={styles.field}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="10" width="15" height="11" rx="2.5" /><path d="M7.5 10V7a4.5 4.5 0 1 1 9 0v3M12 14.5v2" /></svg>
+        <input placeholder="请输入密码" id="authPassword" name="password" type={showPassword ? 'text' : 'password'} required minLength={mode === 'register' ? 12 : undefined} maxLength={128} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
+        <button type="button" aria-label={showPassword ? '隐藏密码' : '显示密码'} onClick={() => setShowPassword(value => !value)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />{showPassword && <path d="M3 3l18 18" />}</svg>
+        </button>
+      </div>
       {(error || notice) && <p className={styles.error} role="alert">{error ? messageOf(error) : notice}</p>}
       <button className={styles.submit} type="submit" disabled={pending}>{pending ? '请稍候…' : mode === 'login' ? '登录' : '注册并进入'}</button>
     </form>
     <div className={styles.divider}><span>或</span></div>
-    <a className={styles.google} href="/api/auth/google/start"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.39-.18-2.05H12v3.88h5.38a4.6 4.6 0 0 1-2 3.02v2.51h3.24c1.9-1.75 2.98-4.33 2.98-7.36Z" /><path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.62-2.41l-3.24-2.51c-.9.6-2.05.96-3.38.96-2.61 0-4.82-1.76-5.61-4.12H3.04v2.59A10 10 0 0 0 12 22Z" /><path fill="#FBBC05" d="M6.39 13.92a6 6 0 0 1 0-3.84V7.49H3.04a10 10 0 0 0 0 9.02l3.35-2.59Z" /><path fill="#EA4335" d="M12 5.96c1.47 0 2.79.51 3.83 1.51l2.87-2.87A9.62 9.62 0 0 0 12 2a10 10 0 0 0-8.96 5.49l3.35 2.59C7.18 7.72 9.39 5.96 12 5.96Z" /></svg>使用 Google 单点登录</a>
+    <a className={styles.google} aria-disabled={providers.data?.google === false} onClick={event => { if (providers.data?.google === false) event.preventDefault(); }} href="/api/auth/google/start"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.39-.18-2.05H12v3.88h5.38a4.6 4.6 0 0 1-2 3.02v2.51h3.24c1.9-1.75 2.98-4.33 2.98-7.36Z" /><path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.62-2.41l-3.24-2.51c-.9.6-2.05.96-3.38.96-2.61 0-4.82-1.76-5.61-4.12H3.04v2.59A10 10 0 0 0 12 22Z" /><path fill="#FBBC05" d="M6.39 13.92a6 6 0 0 1 0-3.84V7.49H3.04a10 10 0 0 0 0 9.02l3.35-2.59Z" /><path fill="#EA4335" d="M12 5.96c1.47 0 2.79.51 3.83 1.51l2.87-2.87A9.62 9.62 0 0 0 12 2a10 10 0 0 0-8.96 5.49l3.35 2.59C7.18 7.72 9.39 5.96 12 5.96Z" /></svg>使用 Google 单点登录</a>
     {providers.data?.google === false && <p className={styles.providerStatus}>Google 单点登录尚未配置</p>}
     {providers.isError && <p className={styles.providerStatus}>暂时无法检查 Google 单点登录配置</p>}
-    <button className={styles.switchMode} type="button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setNotice(''); }}>
-      {mode === 'login' ? '首次使用？注册个人账号' : '已有账号？返回登录'}
-    </button>
-    <footer className={styles.footer}>AgentFlow · 个人研发工作台</footer>
+    <div className={styles.switchMode}>{mode === 'login' ? '首次使用？' : '已有账号？'}<button aria-label={mode === 'login' ? '首次使用？注册个人账号' : '已有账号？返回登录'} type="button" onClick={() => { setShowPassword(false); setMode(mode === 'login' ? 'register' : 'login'); setNotice(''); }}>
+      {mode === 'login' ? '注册个人账号' : '返回登录'}
+    </button></div>
+
   </main>;
 }

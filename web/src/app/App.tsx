@@ -1,18 +1,20 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import styles from './App.module.css';
-import { PageHeading } from '../components/PageHeading.js';
+import { BrandMark } from '../components/BrandMark.js';
+import { MobileNavigation, PageHeading } from '../components/PageHeading.js';
 import { createBrowserRouter, Link, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { apiRequest, clearSessionToken, hasSessionToken } from '../api/client.js';
-import { AuthScreen } from '../auth/AuthScreen.js';
 import { AccountPanel } from '../account/AccountPanel.js';
 import { WorkbenchPage } from '../workbench/WorkbenchPage.js';
 import { HistoryPage } from '../history/HistoryPage.js';
 import { AssignmentPanel, ConfigPanel } from '../settings/SettingsPanels.js';
 import { TaskAuxPage } from '../tasks/TaskAuxPage.js';
-import { TaskPage, rememberTask } from '../tasks/TaskPage.js';
+import { TaskPage } from '../tasks/TaskPage.js';
 import { NewTaskPage, rememberSourceSession } from '../tasks/NewTaskPage.js';
+
+const AuthScreen = lazy(() => import('../auth/AuthScreen.js').then(module => ({ default: module.AuthScreen })));
 
 interface Identity { username: string; displayName: string; role: 'owner' | 'admin' | 'operator' | 'viewer'; hasPassword: number; hasGoogle: number }
 interface Bootstrap { tenant?: { id: string; name: string }; user?: Identity; permissions?: string[]; config?: { issueSourceConfigured?: boolean; [key: string]: unknown } }
@@ -35,11 +37,6 @@ function pathForHash(hash: string) {
 
 const initialPath = pathForHash(location.hash);
 if (initialPath) history.replaceState(history.state, '', initialPath);
-
-function RouteRefresh({ children }: { children: React.ReactNode }) {
-  const location = useLocation();
-  return <div key={location.pathname}>{children}</div>;
-}
 
 function SettingsPage() {
   const { section } = useParams();
@@ -84,10 +81,10 @@ function Shell() {
     window.dispatchEvent(new CustomEvent('bugflow:bootstrap', { detail: identity }));
   }, [bootstrap]);
   useEffect(() => {
-    const legacy = () => { const path = pathForHash(window.location.hash); if (path) navigate(path); };
+    const legacy = () => { const path = pathForHash(window.location.hash); if (path) navigate(path, { replace: true }); };
     const openTask = (event: Event) => {
       const detail = (event as CustomEvent<{ taskId?: string }>).detail;
-      if (detail?.taskId) { rememberTask(detail.taskId); navigate('/tasks'); }
+      if (detail?.taskId) navigate('/tasks', { state: { taskId: detail.taskId } });
     };
     const newTask = (event: Event) => {
       const id = (event as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
@@ -107,15 +104,58 @@ function Shell() {
     try { await apiRequest('/api/auth/logout', { method: 'POST' }); } catch { /* local logout still clears the session */ }
     clearSessionToken(); window.location.assign('/tasks');
   }
-  return <div className={`app-shell ${styles.shell}`} id="workspaceShell"><aside className={`sidebar ${styles.sidebar}`}><div className={`brand ${styles.brand}`}><svg className={`brand-mark ${styles.brandMark}`} viewBox="0 0 36 36" aria-hidden="true"><rect x="4" y="5" width="28" height="26" rx="6" /><path d="M11 14h18M11 21h10M24 20l4 4-4 4" /></svg><div><strong>AgentFlow</strong><span>多设备 Agent 工作台</span></div></div>
+  const drawer = useRef<HTMLDialogElement>(null);
+  const touchStart = useRef<React.Touch | null>(null);
+  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 860px)').matches);
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 860px)');
+    const update = () => setMobile(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    drawer.current?.close();
+    window.scrollTo(0, 0);
+  }, [location.key]);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!mobile || !viewport) return;
+    const resize = () => {
+      if (viewport.scale === 1) document.documentElement.style.setProperty('--viewport-height', `${viewport.height}px`);
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    return () => {
+      viewport.removeEventListener('resize', resize);
+      document.documentElement.style.removeProperty('--viewport-height');
+    };
+  }, [mobile]);
+
+  const sidebar = <aside className={`sidebar ${styles.sidebar}`}><div className={`brand ${styles.brand}`}><BrandMark className={`brand-mark ${styles.brandMark}`} /><div><strong>AgentFlow</strong><span>多设备 Agent 工作台</span></div>
+      {mobile && <button type="button" className={styles.close} aria-label="关闭导航" onClick={() => drawer.current?.close()}>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
+      </button>}
+    </div>
     <nav className={`nav-list ${styles.navigation}`} aria-label="主导航"><Link className={`nav-create-task ${view === 'new-task' ? 'active' : ''}`} aria-current={view === 'new-task' ? 'page' : undefined} to="/tasks/new"><NavIcon name="new" /><span>新建任务</span></Link><Link className={['tasks', 'inbox'].includes(view) ? 'active' : ''} aria-current={['tasks', 'inbox'].includes(view) ? 'page' : undefined} to="/tasks"><NavIcon name="tasks" /><span>任务中心</span></Link><Link className={view === 'workbench' ? 'active' : ''} aria-current={view === 'workbench' ? 'page' : undefined} to="/workbench"><NavIcon name="bugs" /><span>缺陷工作台</span></Link><Link className={view === 'history' ? 'active' : ''} aria-current={view === 'history' ? 'page' : undefined} to="/history"><NavIcon name="history" /><span>Agent 历史会话</span></Link><Link className={view === 'devices' ? 'active' : ''} aria-current={view === 'devices' ? 'page' : undefined} to="/devices"><NavIcon name="devices" /><span>设备与 Agent</span></Link></nav>
-    <Link className={`settings-link ${styles.settings} ${view === 'settings' ? 'active' : ''}`} aria-current={view === 'settings' ? 'page' : undefined} to="/settings/assignment"><NavIcon name="settings" /><span>设置</span></Link><div className={`sidebar-note ${styles.note}`}><span className={`status-dot ${bootstrap.config?.issueSourceConfigured ? 'online' : ''}`} /><span>{bootstrap.config?.issueSourceConfigured ? '数据源已配置' : '数据源未配置'}</span></div><div className={`tenant-panel ${styles.account}`}><span className={styles.avatar} aria-hidden="true">{(bootstrap.user?.displayName || bootstrap.user?.username || 'B').slice(0, 1).toUpperCase()}</span><div className={styles.identity}><strong>{bootstrap.user?.displayName || bootstrap.user?.username}</strong><span>{bootstrap.user?.username}</span></div><button className={styles.logout} type="button" onClick={() => void logout()}>退出登录</button></div></aside>
-    <main className={`main ${styles.main}`}>{view === 'workbench' ? <><PageHeading title={title[0]} description={title[1]}><div className={styles.workbenchActions} id="workbenchActions" /></PageHeading><div className={styles.content}><Outlet /></div></> : <Outlet />}</main></div>;
+    <Link className={`settings-link ${styles.settings} ${view === 'settings' ? 'active' : ''}`} aria-current={view === 'settings' ? 'page' : undefined} to="/settings/assignment"><NavIcon name="settings" /><span>设置</span></Link><div className={`sidebar-note ${styles.note}`}><span className={`status-dot ${bootstrap.config?.issueSourceConfigured ? 'online' : ''}`} /><span>{bootstrap.config?.issueSourceConfigured ? '数据源已配置' : '数据源未配置'}</span></div><div className={`tenant-panel ${styles.account}`}><span className={styles.avatar} aria-hidden="true">{(bootstrap.user?.displayName || bootstrap.user?.username || 'B').slice(0, 1).toUpperCase()}</span><div className={styles.identity}><strong>{bootstrap.user?.displayName || bootstrap.user?.username}</strong><span>{bootstrap.user?.username}</span></div><button className={styles.logout} type="button" onClick={() => void logout()}>退出登录</button></div></aside>;
+
+  return <div className={`app-shell ${styles.shell}`} id="workspaceShell">
+    {mobile ? <dialog className={styles.drawer} aria-label="工作台导航" ref={drawer}
+      onClick={event => { if (event.target === event.currentTarget) drawer.current?.close(); }}
+      onTouchStart={event => { touchStart.current = event.touches.length === 1 ? event.touches[0]! : null; }}
+      onTouchEnd={event => {
+        const start = touchStart.current, end = event.changedTouches[0];
+        if (start && end && start.clientX - end.clientX > 60 && Math.abs(start.clientY - end.clientY) < 40) drawer.current?.close();
+      }}>{sidebar}</dialog> : sidebar}
+    <MobileNavigation.Provider value={mobile ? { open: () => drawer.current?.showModal(), canCreate: Boolean(bootstrap.permissions?.includes('work.execute')) } : null}>
+    <main className={`main ${styles.main}`}>{view === 'workbench' ? <><PageHeading title={title[0]} description={title[1]}><div className={styles.workbenchActions} id="workbenchActions" /></PageHeading><div className={styles.content}><Outlet /></div></> : <Outlet />}</main>
+    </MobileNavigation.Provider>
+  </div>;
 }
 
 function AppRoot() {
   const bootstrap = useQuery({ queryKey: ['app', 'bootstrap'], queryFn: ({ signal }) => apiRequest<Bootstrap>('/api/bootstrap', { signal }), enabled: hasSessionToken(), retry: false });
-  if (!hasSessionToken() || bootstrap.isError) return <section className="login-screen" id="loginScreen"><AuthScreen hasSession={false} /></section>;
+  if (!hasSessionToken() || bootstrap.isError) return <section className="login-screen" id="loginScreen"><Suspense fallback={<div className="login-card" role="status">正在加载登录页…</div>}><AuthScreen hasSession={false} /></Suspense></section>;
   if (bootstrap.isPending) return <section className="login-screen" id="loginScreen"><div className="login-card" role="status">正在加载工作台…</div></section>;
   return <RouterProvider router={router} />;
 }
@@ -128,8 +168,7 @@ function createRouter() {
     { path: 'inbox', element: <section className="page task-center"><TaskAuxPage key="inbox" /></section> },
     { path: 'devices', element: <section className="page task-center"><TaskAuxPage key="devices" /></section> },
     { path: 'workbench', element: <section className="page"><WorkbenchPage /></section> },
-    { path: 'history', element: <section className="page history-page"><RouteRefresh><HistoryPage /></RouteRefresh></section> },
-    { path: 'history/:id', element: <section className="page history-page"><RouteRefresh><HistoryPage /></RouteRefresh></section> },
+    { path: 'history/:id?', element: <section className="page history-page"><HistoryPage /></section> },
     { path: 'settings', element: <Navigate to="/settings/assignment" replace /> },
     { path: 'settings/:section', element: <SettingsPage /> },
     { path: '*', element: <Navigate to="/tasks" replace /> }

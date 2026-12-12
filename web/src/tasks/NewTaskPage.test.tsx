@@ -35,6 +35,50 @@ function setup(permissions = ['work.execute'], failExecute = false, remote = fal
 describe('NewTaskPage', () => {
   afterEach(() => { cleanup(); sessionStorage.clear(); location.hash = ''; vi.unstubAllGlobals(); });
 
+  it('fills an editable starter without sending or replacing existing content', async () => {
+    const fetchMock = setup();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '排查报错' }));
+    const draft = screen.getByRole('textbox', { name: '任务描述' });
+    expect(document.activeElement).toBe(draft);
+    await user.keyboard('请求超时');
+    expect(draft).toHaveProperty('value', expect.stringMatching(/修复.*报错[\s\S]*请求超时$/));
+    expect(screen.queryByRole('button', { name: '审查代码' })).toBeNull();
+    expect(fetchMock.mock.calls.some(([path, init]) => path === '/api/task-center' && init?.method === 'POST')).toBe(false);
+  });
+
+  it('keeps Enter in the directory menu from sending the draft and restores focus on Escape', async () => {
+    const fetchMock = setup();
+    const user = userEvent.setup();
+    const toggle = await screen.findByLabelText('工作目录：/repo');
+    await user.type(screen.getByLabelText('任务描述'), '保留草稿');
+    await user.click(toggle);
+    await user.type(screen.getByLabelText('工作目录'), '/repo/work{Enter}{Escape}');
+    expect(document.activeElement).toBe(toggle);
+    expect(screen.getByLabelText('任务描述')).toHaveProperty('value', '保留草稿');
+    expect(fetchMock.mock.calls.some(([path, init]) => path === '/api/task-center' && init?.method === 'POST')).toBe(false);
+  });
+
+  it('uses a dismissible mobile sheet and retains the selected model', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    // jsdom doesn't implement the native dialog lifecycle.
+    const methods = HTMLDialogElement.prototype;
+    const original = { showModal: methods.showModal, close: methods.close };
+    methods.showModal = function () { this.open = true; };
+    methods.close = function () { this.open = false; this.dispatchEvent(new Event('close')); };
+    try {
+      setup();
+      const user = userEvent.setup();
+      const toggle = await screen.findByRole('button', { name: '模型与思考强度' });
+      await user.click(toggle);
+      expect(screen.getByRole('dialog', { name: '模型与思考强度' })).toBeTruthy();
+      await user.selectOptions(screen.getByLabelText('模型'), 'gpt-6-sol');
+      await user.click(screen.getByRole('button', { name: '完成' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(toggle.textContent).toContain('6 Sol');
+    } finally { Object.assign(methods, original); }
+  });
+
   it('denies viewers a create action', async () => {
     const fetchMock = setup(['read']);
     expect(await screen.findByText('当前账号没有创建任务权限。')).toBeTruthy();
